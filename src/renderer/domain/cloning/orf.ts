@@ -123,9 +123,14 @@ function reverseComplementBases(sequence: string): string {
 /** Positions covered by a range that may run across the origin. */
 function positions(length: number, start: number, end: number): Set<number> {
   const covered = new Set<number>();
-  for (let index = start; ; index = (index + 1) % length) {
+  if (!Number.isInteger(length) || length <= 0) return covered;
+  let index = ((start % length) + length) % length;
+  const last = ((end % length) + length) % length;
+  // Bounded by the sequence length: a range that never meets its end must not spin forever.
+  for (let step = 0; step < length; step += 1) {
     covered.add(index);
-    if (index === end) break;
+    if (index === last) break;
+    index = (index + 1) % length;
   }
   return covered;
 }

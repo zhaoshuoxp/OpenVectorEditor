@@ -259,7 +259,7 @@ describe("cloning primers", () => {
       forwardAnneal: insert.slice(0, 20),
       reverseAnneal: reverseComplement(insert.slice(-20))
     });
-    expect(primers.notes.join(" ")).toMatch(/EcoRI also cuts inside the insert/);
+    expect(primers.notes.join(" ")).toMatch(/EcoRI cuts inside the insert/);
   });
 
   it("shows the melting temperature of whoever chose the annealing region", () => {
@@ -287,6 +287,46 @@ describe("cloning primers", () => {
     expect(reverseComplement(insert).startsWith(reverse)).toBe(true);
   });
 
+  it("warns about an enzyme whose degenerate site matches different bases in the insert", () => {
+    // AccI reads GTMKAC: the vector happens to carry GTCGAC, the insert GTATAC.
+    const accI = findEnzyme("AccI")!;
+    const vectorWithAcc = `${BACKBONE_FILLER}GTCGACTTTTTTTTTTGGATCC`;
+    const site = digestSequence(vectorWithAcc, true, [accI])[0]!.sites[0]!;
+    const downstream = digestSequence(vectorWithAcc, true, [bamHI])[0]!.sites[0]!;
+    const backbone = cutBackbone({ sequence: vectorWithAcc, upstream: site, downstream });
+    const set = buildCloningPrimers({
+      method: "ligation",
+      insert: "ATGAAAGTATACAAACCCGGGTTTAAACCCGGGTTTTAA",
+      vectorSequence: vectorWithAcc,
+      backbone,
+      upstream: site,
+      downstream,
+      protective: "TTTT",
+      overlapLength: 25,
+      forwardAnneal: "ATGAAAGTATACAAACCCGG",
+      reverseAnneal: "TTAAAACCCGGGTTTAAACC"
+    });
+    expect(set.notes.join(" ")).toContain("AccI cuts inside the insert once");
+  });
+
+  it("takes a lower-ranked Primer3 pair when it is the one that sits at both ends", () => {
+    const insert = "ATGGCTAGCAAAGGAGAAGAACTTTTCACTGGAGTTGTCCCAATTCTTGTTGAATTAGATGGTGATGTT";
+    const result = {
+      results: [
+        { forward: { sequence: insert.slice(5, 25), tm: "60.0" }, reverse: { sequence: "ACGTACGTACGTACGTACGT", tm: "60.0" } },
+        {
+          forward: { sequence: insert.slice(0, 20), tm: "61.5" },
+          reverse: { sequence: reverseComplement(insert.slice(insert.length - 20)), tm: "61.0" }
+        }
+      ]
+    };
+    const picked = annealingFromPrimer3(result, insert);
+    expect(picked).not.toBeNull();
+    expect(picked!.index).toBe(1);
+    expect(picked!.forward).toBe(insert.slice(0, 20));
+    expect(picked!.tm.forward).toBe(61.5);
+  });
+
   it("asks Primer3 for a product that is exactly the insert", () => {
     const request = cloningPrimer3Request(insert, { targetTm: 60, minLength: 18, maxLength: 30 });
     expect(request).toMatchObject({
@@ -305,6 +345,7 @@ describe("cloning primers", () => {
       }]
     };
     expect(annealingFromPrimer3(good, insert)).toEqual({
+      index: 0,
       forward: insert.slice(0, 22),
       reverse: reverseComplement(insert.slice(-21)),
       tm: { forward: 59.8, reverse: 60.4 }
@@ -412,6 +453,36 @@ describe("multiple cloning site", () => {
       parts: [{ id: "p1", name: "Multiple Cloning Site", start: POLYLINKER_START, end: POLYLINKER_END, forward: true }]
     };
     expect(mcsOf(named)[0]).toMatchObject({ source: "annotation", name: "Multiple Cloning Site" });
+  });
+
+  it("falls back to the cluster when the annotation holds no usable site", () => {
+    const annotated = {
+      ...polylinkerVector,
+      features: [{ id: "f1", name: "MCS", start: 5, end: 40, forward: true }]
+    };
+    const [region] = mcsOf(annotated);
+    expect(region).toMatchObject({ source: "cluster", start: POLYLINKER_START });
+  });
+
+  it("names each annotated region separately", () => {
+    const annotated = {
+      ...polylinkerVector,
+      features: [
+        { id: "f1", name: "MCS1", start: POLYLINKER_START, end: POLYLINKER_START + 20, forward: true },
+        { id: "f2", name: "MCS2", start: POLYLINKER_START + 21, end: POLYLINKER_END, forward: true }
+      ]
+    };
+    const regions = mcsOf(annotated);
+    expect(regions.map(({ name }) => name)).toEqual(["MCS1", "MCS2"]);
+    expect(regions.every(({ sites }) => sites.length > 0)).toBe(true);
+    const [first, second] = regions;
+    expect(mcsRegionAt(regions, second!.sites[0]!.start, second!.sites[0]!.end)!.name).toBe("MCS2");
+    expect(mcsRegionAt(regions, first!.sites[0]!.start, first!.sites[0]!.end)!.name).toBe("MCS1");
+  });
+
+  it("says plainly when an annotated region has no unique site", () => {
+    const region = { start: 9, end: 39, source: "annotation" as const, name: "MCS", sites: [] };
+    expect(describeMcs(region)).toBe("MCS at 10–40: no enzyme cuts there exactly once.");
   });
 
   it("finds nothing when the unique sites are spread out", () => {

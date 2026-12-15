@@ -12,6 +12,7 @@ import { isCommonEnzyme, type EnzymeDigest } from "./digest";
 interface Cutter {
   name: string;
   site: string;
+  aliases: string[];
 }
 
 export interface McsSite {
@@ -41,7 +42,7 @@ const CLUSTER_MINIMUM = 4;
 const MCS_NAME = /\b(mcs\d*|polylinker|multiple[\s_-]*cloning[\s_-]*(site|region))\b/i;
 
 export function findMcsRegions(document: SequenceDocument, digest: EnzymeDigest[]): McsRegion[] {
-    const uniqueSites = groupByPosition(digest);
+  const uniqueSites = groupByPosition(digest);
 
   const annotated = annotationsOf(document)
     .filter((annotation) => MCS_NAME.test(String(annotation.name ?? "")))
@@ -53,12 +54,12 @@ export function findMcsRegions(document: SequenceDocument, digest: EnzymeDigest[
       sites: []
     }))
     .filter(({ start, end }) => Number.isFinite(start) && Number.isFinite(end) && end >= start);
-  if (annotated.length) {
-    return annotated.map((region) => ({
-      ...region,
-      sites: uniqueSites.filter((site) => site.start >= region.start && site.end <= region.end)
-    }));
-  }
+  const filled = annotated.map((region) => ({
+    ...region,
+    sites: uniqueSites.filter((site) => site.start >= region.start && site.end <= region.end)
+  }));
+  // An annotation nothing cuts inside is no help for choosing enzymes; fall back to the cluster.
+  if (filled.some(({ sites }) => sites.length)) return filled;
 
   const cluster = densestCluster(uniqueSites);
   return cluster ? [cluster] : [];
@@ -70,7 +71,7 @@ function groupByPosition(digest: EnzymeDigest[]): McsSite[] {
   for (const { enzyme, sites } of digest) {
     if (sites.length !== 1 || sites[0]!.unusable) continue;
     const site = sites[0]!;
-    const cutter = { name: enzyme.name, site: enzyme.site };
+    const cutter = { name: enzyme.name, site: enzyme.site, aliases: enzyme.aliases };
     const existing = byPosition.get(site.start);
     if (existing) existing.cutters.push(cutter);
     else byPosition.set(site.start, { start: site.start, end: site.end, cutters: [cutter] });
@@ -84,14 +85,16 @@ function groupByPosition(digest: EnzymeDigest[]): McsSite[] {
 }
 
 /**
- * Of several enzymes cutting in one place, the one a protocol would name: a name people
- * use first, then an exact recognition site over a degenerate one, then the shorter name.
+ * Of several enzymes cutting in one place, the one a protocol would name. A common name itself
+ * wins; failing that, an entry that answers to one as an alias, since the set carries RsaI only
+ * as AfaI. Then an exact recognition site over a degenerate one, then the shorter name.
  */
 function byUsualName(first: Cutter, second: Cutter): number {
-  const common = ({ name }: Cutter) => (isCommonEnzyme(name) ? 0 : 1);
+  const rank = ({ name, aliases }: Cutter) =>
+    isCommonEnzyme(name) ? 0 : aliases.some((alias) => isCommonEnzyme(alias)) ? 1 : 2;
   const exact = ({ site }: Cutter) => (/^[ACGT]+$/i.test(site) ? 0 : 1);
   return (
-    common(first) - common(second) ||
+    rank(first) - rank(second) ||
     exact(first) - exact(second) ||
     first.name.length - second.name.length ||
     first.name.localeCompare(second.name)
@@ -134,7 +137,9 @@ export function describeMcs(region: McsRegion): string {
   const shown = region.sites.slice(0, 8).map(({ primary }) => primary);
   const rest = region.sites.length - shown.length;
   const where = `${region.start + 1}–${region.end + 1}`;
-  const names = `${shown.join(", ")}${rest > 0 ? ` and ${rest} more` : ""}`;
+  const names = shown.length
+    ? `${shown.join(", ")}${rest > 0 ? ` and ${rest} more` : ""}`
+    : "no enzyme cuts there exactly once";
   return region.source === "annotation"
     ? `${region.name ?? "MCS"} at ${where}: ${names}.`
     : `No multiple cloning site is annotated. The densest run of unique sites is at ${where}: ${names}.`;

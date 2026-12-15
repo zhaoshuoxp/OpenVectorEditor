@@ -10,7 +10,10 @@
 - Primers are optional and come in two kinds. Gibson assembly primers carry the vector ends as overlaps; T4 ligation primers carry the chosen sites, with protective bases if you want them. The annealing region is chosen by Primer3 or by melting temperature, and the table gives each primer's Tm, GC content and full sequence with its tail marked.
 - The reading frame can be checked as the clone is built: the wizard says whether the insert reads in frame through the finished plasmid, translates it and counts any stop codons inside it.
 - The finished clone opens in a window of its own with the insert and the primers annotated. Nothing is written to disk until you save it.
-- The wizard says so when a chosen enzyme cuts the vector more than once, when it also cuts the insert, when a single digest lets the insert go in either way round, and when a Gibson overlap melts too low to anneal.
+- A designed primer pair belongs to one insert cut with one pair of enzymes: changing the insert, the enzymes, the method or the tail settings drops the pair, so the table can never show primers that no longer fit.
+- The annealing temperature and lengths are checked before Primer3 runs; an empty or impossible setting says why instead of producing a primer with nothing to anneal to.
+- The wizard says so when a chosen enzyme cuts the vector more than once, when it also cuts the insert (found by digesting the insert, so a degenerate site such as AccI's GTMKAC is caught wherever it matches), when a single digest lets the insert go in either way round, and when a Gibson overlap melts too low to anneal.
+- Primer3 failures are reported without the path of the executable in front of them, in the Clone Wizard and in Primer Design alike.
 
 ## 2.3.1
 

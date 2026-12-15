@@ -169,6 +169,45 @@ test("designs cloning primers with Primer3 and shows the tails", async () => {
   await expect(results).toContainText("shared with the vector melt at");
 });
 
+test("drops the primers once they no longer match the insert or the sites", async () => {
+  const { page } = await openWizard();
+  await fillDigestAndInsert(page, INSERT);
+  await panel(page).getByRole("button", { name: "Primers", exact: true }).click();
+  await panel(page).getByRole("button", { name: "Design Primers" }).click();
+  const results = panel(page).getByTestId("primer-results");
+  await expect(results).toBeVisible({ timeout: 60_000 });
+
+  // A primer pair belongs to one insert cut with one pair of enzymes.
+  await panel(page).getByRole("button", { name: "Insert", exact: true }).click();
+  await panel(page).getByTestId("clone-insert").fill("ATGCATCACCATCACCATCACGGTTCTGGTAGCGGTTCCGGCTCTTAA");
+  await panel(page).getByRole("button", { name: "Primers", exact: true }).click();
+  await expect(results).toBeHidden();
+
+  await panel(page).getByRole("button", { name: "Design Primers" }).click();
+  await expect(results).toBeVisible({ timeout: 60_000 });
+  await panel(page).getByRole("button", { name: "Digest", exact: true }).click();
+  await panel(page).getByLabel("Upstream site").selectOption("AflII#0");
+  await panel(page).getByRole("button", { name: "Primers", exact: true }).click();
+  await expect(results).toBeHidden();
+});
+
+test("refuses to design primers from an empty annealing setting", async () => {
+  const { page } = await openWizard();
+  await fillDigestAndInsert(page, INSERT);
+  await panel(page).getByRole("button", { name: "Primers", exact: true }).click();
+  const design = panel(page).getByRole("button", { name: "Design Primers" });
+  await expect(design).toBeEnabled();
+
+  await panel(page).getByLabel("Target Tm").fill("");
+  await expect(panel(page).getByText("The annealing temperature must be between 30 and 85 °C.")).toBeVisible();
+  await expect(design).toBeDisabled();
+
+  await panel(page).getByLabel("Target Tm").fill("60");
+  await panel(page).getByLabel("Maximum annealing length").fill("15");
+  await expect(panel(page).getByText("The longest annealing region cannot be shorter than the shortest.")).toBeVisible();
+  await expect(design).toBeDisabled();
+});
+
 test("opens the finished clone in a window of its own", async () => {
   const { page, application } = await openWizard();
   await fillDigestAndInsert(page, INSERT);

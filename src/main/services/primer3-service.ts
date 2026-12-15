@@ -176,12 +176,23 @@ export class Primer3Service {
           if (settled) return;
           if (this.cancelledProcesses.has(child)) finish(new Error("Primer design was cancelled."));
           else if (code === 0) finish(undefined, { stdout, stderr, binaryPath: candidate });
-          else finish(new Error(stderr || `primer3_core exited with code ${String(code)}.`));
+          else finish(new Error(describeFailure(stderr, candidate, code)));
         });
       };
       tryCandidate(0);
     });
   }
+}
+
+/** primer3_core puts its own path in front of every message; the reader does not need it. */
+function describeFailure(stderr: string, binaryPath: string, code: number | null): string {
+  const text = stderr.trim();
+  if (!text) return `primer3_core exited with code ${String(code)}.`;
+  return text
+    .split(/\r?\n/)
+    .map((line) => (line.startsWith(`${binaryPath}:`) ? line.slice(binaryPath.length + 1).trim() : line.trim()))
+    .filter(Boolean)
+    .join(" ");
 }
 
 export function parsePrimer3Output(output: string): Omit<

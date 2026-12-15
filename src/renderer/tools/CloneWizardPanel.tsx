@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { PrimerDesignRequest, PrimerDesignResult, SequenceDocument } from "@ove/contracts";
 import {
   annealingFromPrimer3,
@@ -72,7 +72,10 @@ export function groupSiteOptions(options: SiteOption[], regions: McsRegion[]): G
     if (mcsRegionAt(regions, option.site.start, option.site.end)) inMcs.push(option);
     else rest.push(option);
   }
-  return { inMcs, rest, label: regions[0] ? mcsLabel(regions[0]) : "" };
+  const label = regions.length > 1
+    ? "In the annotated cloning sites"
+    : regions[0] ? mcsLabel(regions[0]) : "";
+  return { inMcs, rest, label };
 }
 
 export function describeDigest(digest: EnzymeDigest[]): string {
@@ -84,6 +87,7 @@ export function describeDigest(digest: EnzymeDigest[]): string {
 export function CloneWizardPanel({ document, close, designPrimers, openClone }: CloneWizardPanelProps) {
   const vectorSequence = (document.sequence ?? "").toUpperCase();
   const circular = document.circular !== false;
+  const isProtein = document.isProtein === true;
   const [step, setStep] = useState<Step>("Digest");
 
   const digest = useMemo(
@@ -124,6 +128,12 @@ export function CloneWizardPanel({ document, close, designPrimers, openClone }: 
     setIsError(error);
   };
 
+  // Primers belong to one insert cut with one pair of enzymes; keeping them after any of that
+  // changes would show a pair that neither amplifies the insert nor fits the vector.
+  useEffect(() => {
+    setPrimers(null);
+  }, [insert, method, upstreamKey, downstreamKey, protective, overlapLength]);
+
   const upstream = options.find(({ key }) => key === upstreamKey)?.site;
   const downstream = downstreamKey
     ? options.find(({ key }) => key === downstreamKey)?.site
@@ -139,6 +149,19 @@ export function CloneWizardPanel({ document, close, designPrimers, openClone }: 
         : [];
     });
   }, [digest, upstreamKey, downstreamKey]);
+
+  const limitProblem =
+    !Number.isFinite(targetTm) || targetTm < 30 || targetTm > 85
+      ? "The annealing temperature must be between 30 and 85 °C."
+      : !Number.isFinite(minLength) || minLength < 10
+        ? "The shortest annealing region is 10 bases."
+        : !Number.isFinite(maxLength) || maxLength < minLength
+          ? "The longest annealing region cannot be shorter than the shortest."
+          : maxLength > 60
+            ? "The longest annealing region is 60 bases."
+            : method === "gibson" && (!Number.isFinite(overlapLength) || overlapLength < 10 || overlapLength > 80)
+              ? "The vector homology must be between 10 and 80 bases."
+              : null;
 
   const backbone = useMemo(
     () => upstream && downstream ? cutBackbone({ sequence: vectorSequence, upstream, downstream }) : null,
@@ -181,53 +204,61 @@ export function CloneWizardPanel({ document, close, designPrimers, openClone }: 
       say("Choose the cut sites and paste an insert first.", true);
       return;
     }
+    if (limitProblem) {
+      say(limitProblem, true);
+      return;
+    }
     const limits = { targetTm, minLength, maxLength };
     setBusy(true);
-    let anneal: { forward: string; reverse: string; tm?: { forward?: number; reverse?: number } } = {
-      forward: annealingRegion(insert, limits, true),
-      reverse: annealingRegion(insert, limits, false)
-    };
-    const notes: string[] = [];
-    if (usePrimer3) {
-      say("Running primer3_core…");
-      try {
-        const result = await designPrimers(cloningPrimer3Request(insert, limits));
-        const picked = annealingFromPrimer3(result, insert);
-        if (picked) {
-          anneal = picked;
-          const hairpin = [result.results[0]?.forward?.hairpin, result.results[0]?.reverse?.hairpin]
-            .map(Number)
-            .filter((value) => Number.isFinite(value) && value > 45);
-          if (hairpin.length) {
-            notes.push(`Primer3 reports a hairpin melting at ${Math.max(...hairpin).toFixed(1)} °C; a cloning primer cannot be moved, so order it and expect a weaker PCR.`);
+    try {
+      let anneal: { forward: string; reverse: string; tm?: { forward?: number; reverse?: number } } = {
+        forward: annealingRegion(insert, limits, true),
+        reverse: annealingRegion(insert, limits, false)
+      };
+      const notes: string[] = [];
+      if (usePrimer3) {
+        say("Running primer3_core…");
+        try {
+          const result = await designPrimers(cloningPrimer3Request(insert, limits));
+          const picked = annealingFromPrimer3(result, insert);
+          if (picked) {
+            anneal = picked;
+            const chosen = result.results[picked.index];
+            const hairpin = [chosen?.forward?.hairpin, chosen?.reverse?.hairpin]
+              .map(Number)
+              .filter((value) => Number.isFinite(value) && value > 45);
+            if (hairpin.length) {
+              notes.push(`Primer3 reports a hairpin melting at ${Math.max(...hairpin).toFixed(1)} °C; a cloning primer cannot be moved, so order it and expect a weaker PCR.`);
+            }
+          } else {
+            notes.push(
+              result.error
+                ? `Primer3: ${result.error}. The annealing regions were chosen by melting temperature instead.`
+                : "Primer3 returned no pair that starts at both ends of the insert; the annealing regions were chosen by melting temperature instead."
+            );
           }
-        } else {
-          notes.push(
-            result.error
-              ? `Primer3: ${result.error}. The annealing regions were chosen by melting temperature instead.`
-              : "Primer3 returned no pair that starts at both ends of the insert; the annealing regions were chosen by melting temperature instead."
-          );
+        } catch (error) {
+          notes.push(`${describeError(error, "Primer3 failed")}. The annealing regions were chosen by melting temperature instead.`);
         }
-      } catch (error) {
-        notes.push(`${describeError(error, "Primer3 failed")}. The annealing regions were chosen by melting temperature instead.`);
       }
+      const designed = buildCloningPrimers({
+        method,
+        insert,
+        vectorSequence,
+        backbone,
+        upstream,
+        downstream,
+        protective,
+        overlapLength,
+        forwardAnneal: anneal.forward,
+        reverseAnneal: anneal.reverse,
+        ...(anneal.tm ? { annealTm: anneal.tm } : {})
+      });
+      setPrimers({ ...designed, notes: [...notes, ...designed.notes] });
+      say(`Designed a primer pair for a ${designed.ampliconLength} bp product.`);
+    } finally {
+      setBusy(false);
     }
-    const designed = buildCloningPrimers({
-      method,
-      insert,
-      vectorSequence,
-      backbone,
-      upstream,
-      downstream,
-      protective,
-      overlapLength,
-      forwardAnneal: anneal.forward,
-      reverseAnneal: anneal.reverse,
-      ...(anneal.tm ? { annealTm: anneal.tm } : {})
-    });
-    setPrimers({ ...designed, notes: [...notes, ...designed.notes] });
-    setBusy(false);
-    say(`Designed a primer pair for a ${designed.ampliconLength} bp product.`);
   };
 
   const createClone = async (): Promise<void> => {
@@ -247,8 +278,12 @@ export function CloneWizardPanel({ document, close, designPrimers, openClone }: 
   };
 
   const copy = async (text: string): Promise<void> => {
-    await navigator.clipboard.writeText(text);
-    say("Copied.");
+    try {
+      await navigator.clipboard.writeText(text);
+      say("Copied.");
+    } catch (error) {
+      say(describeError(error, "The primer could not be copied to the clipboard."), true);
+    }
   };
 
   const rows = digest.filter(({ enzyme, sites }) => {
@@ -280,7 +315,11 @@ export function CloneWizardPanel({ document, close, designPrimers, openClone }: 
           ))}
         </nav>
 
-        {!circular && (
+        {isProtein ? (
+          <p className="toolStatus toolStatus--error">
+            This is a protein sequence. The wizard clones DNA into a circular vector; open the coding sequence instead.
+          </p>
+        ) : !circular && (
           <p className="toolStatus toolStatus--error">
             This sequence is linear. The wizard clones into a circular vector; set the sequence to circular first.
           </p>
@@ -291,9 +330,11 @@ export function CloneWizardPanel({ document, close, designPrimers, openClone }: 
             <section className="toolCard">
               <h2>Cut Sites</h2>
               <p className="toolCard__help">{describeDigest(digest)} Enzymes shown with — for the end cut away from their recognition site (Type IIS) and cannot be chosen here; they need a Golden Gate workflow.</p>
-              <p className="cloneMcs" data-testid="mcs-summary">
-                {mcsRegions[0] ? describeMcs(mcsRegions[0]) : "No multiple cloning site is annotated, and the unique sites are spread out rather than clustered."}
-              </p>
+              <div className="cloneMcs" data-testid="mcs-summary">
+                {mcsRegions.length
+                  ? mcsRegions.map((region) => <p key={`${region.start}-${region.end}`}>{describeMcs(region)}</p>)
+                  : <p>No multiple cloning site is annotated, and the unique sites are spread out rather than clustered.</p>}
+              </div>
               <div className="toolFields">
                 <label className="toolField">
                   <span>Upstream site (5′ of the insert)</span>
@@ -340,7 +381,9 @@ export function CloneWizardPanel({ document, close, designPrimers, openClone }: 
                   <thead><tr><th>Enzyme</th><th>Site</th><th>Cuts</th><th>Positions</th><th>End</th><th>Region</th></tr></thead>
                   <tbody>
                     {rows.map(({ enzyme, sites }) => {
-                      const inside = sites.some((site) => mcsRegionAt(mcsRegions, site.start, site.end));
+                      const inside = sites
+                        .map((site) => mcsRegionAt(mcsRegions, site.start, site.end))
+                        .find((region) => region !== undefined);
                       return (
                         <tr key={enzyme.name} className={inside ? "cloneTable__row--mcs" : undefined}>
                           <td>{enzyme.name}</td>
@@ -348,7 +391,7 @@ export function CloneWizardPanel({ document, close, designPrimers, openClone }: 
                           <td>{sites.length}</td>
                           <td>{sites.slice(0, 4).map((site) => site.start + 1).join(", ")}{sites.length > 4 ? ", …" : ""}</td>
                           <td>{sites[0]!.unusable ? "—" : endLabel(sites[0]!)}</td>
-                          <td>{inside ? (mcsRegions[0]!.source === "annotation" ? mcsRegions[0]!.name ?? "MCS" : "cluster") : ""}</td>
+                          <td>{inside ? (inside.source === "annotation" ? inside.name ?? "MCS" : "cluster") : ""}</td>
                         </tr>
                       );
                     })}
@@ -441,8 +484,9 @@ export function CloneWizardPanel({ document, close, designPrimers, openClone }: 
               <div className="toolChoices">
                 <label><input type="checkbox" checked={usePrimer3} onChange={(event) => setUsePrimer3(event.target.checked)} /> Let Primer3 choose the annealing regions</label>
               </div>
+              {limitProblem && <p className="toolStatus toolStatus--error">{limitProblem}</p>}
               <div className="toolPanel__actions">
-                <button className="toolPanel__primary" type="button" disabled={busy || !insert} onClick={() => void designCloningPrimers()}>
+                <button className="toolPanel__primary" type="button" disabled={busy || !insert || limitProblem !== null} onClick={() => void designCloningPrimers()}>
                   {busy ? "Designing…" : "Design Primers"}
                 </button>
               </div>
@@ -502,8 +546,11 @@ export function CloneWizardPanel({ document, close, designPrimers, openClone }: 
               <div data-testid="clone-preview">
                 <p className="cloneSummary">
                   {clone.document.name} is {clone.document.sequence!.length} bp:
-                  {" "}{clone.backbone.sequence.length} bp of backbone and {insert.length} bp of insert,
-                  joined by {method === "gibson" ? "Gibson assembly" : "restriction ligation"}.
+                  {" "}{clone.backbone.sequence.length} bp of backbone and {insert.length} bp of insert
+                  {clone.document.sequence!.length - clone.backbone.sequence.length - insert.length > 0
+                    ? `, plus ${clone.document.sequence!.length - clone.backbone.sequence.length - insert.length} bp of rebuilt restriction site`
+                    : ""},
+                  {" "}joined by {method === "gibson" ? "Gibson assembly" : "restriction ligation"}.
                 </p>
                 <dl className="cloneJunctions">
                   <dt>5′ junction</dt><dd><code>{clone.upstreamJunction}</code></dd>

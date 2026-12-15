@@ -28,15 +28,16 @@ export interface Enzyme {
  * one of a group to put in front of the reader.
  */
 const COMMON_ENZYMES = new Set([
-  "aatii", "acc65i", "acci", "afei", "aflii", "agei", "ahdi", "alwni", "apai", "apali", "apoi", "asci",
-  "asei", "avrii", "bamhi", "bani", "bbsi", "bcli", "bglii", "blpi", "bmti", "bsai", "bsahi", "bsiwi",
-  "bsmbi", "bsml", "bspdi", "bspei", "bsphi", "bspqi", "bsrgi", "bsshii", "bstbi", "bstz17i", "bsu36i",
-  "btgi", "clai", "drai", "draiii", "eagi", "econi", "ecori", "ecorv", "esp3i", "fsei", "fspi", "haeii",
-  "hincii", "hindiii", "hpai", "kasi", "kpni", "mfei", "mlui", "msci", "msci", "nael", "nari", "ncoi",
-  "ndei", "nhei", "noti", "nrui", "nsii", "paci", "pcii", "pflmi", "pmei", "pmli", "ppumi", "psii",
-  "pspomi", "psti", "pvui", "pvuii", "rsai", "saci", "sacii", "sali", "sbfi", "scai", "sexai", "sfci",
-  "sfoi", "sgrai", "smai", "smli", "snabi", "spei", "sphi", "ssii", "sspi", "stui", "swai", "tth111i",
-  "xbai", "xcmi", "xhoi", "xmai", "zrai"
+  "aatii", "acc65i", "acci", "afei", "aflii", "agei", "ahdi", "alwni", "apai", "apali", "apoi",
+  "asci", "asei", "avrii", "bamhi", "bani", "bbsi", "bcli", "bglii", "blpi", "bmti", "bsahi",
+  "bsai", "bsiwi", "bsmbi", "bsmi", "bspdi", "bspei", "bsphi", "bspqi", "bsrgi", "bsshii",
+  "bstbi", "bstz17i", "bsu36i", "btgi", "clai", "drai", "draiii", "eagi", "econi", "ecori",
+  "ecorv", "esp3i", "fsei", "fspi", "haeii", "hincii", "hindiii", "hpai", "kasi", "kpni",
+  "mfei", "mlui", "msci", "naei", "nari", "ncoi", "ndei", "nhei", "noti", "nrui", "nsii",
+  "paci", "pcii", "pflmi", "pmei", "pmli", "ppumi", "psii", "pspomi", "psti", "pvui", "pvuii",
+  "rsai", "saci", "sacii", "sali", "sbfi", "scai", "sexai", "sfci", "sfoi", "sgrai", "smai",
+  "smli", "snabi", "spei", "sphi", "sspi", "stui", "swai", "tth111i", "xbai", "xcmi", "xhoi",
+  "xmai", "zrai"
 ]);
 
 /** True for a name a cloning protocol would use, rather than an obscure isoschizomer. */

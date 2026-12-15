@@ -9,7 +9,7 @@ import { calculatePercentGC, calculateTm } from "@teselagen/sequence-utils";
 import type { PrimerDesignRequest } from "@ove/contracts";
 import type { CloningMethod } from "./assembly";
 import type { Backbone, CutSite } from "./digest";
-import { reverseComplement } from "./digest";
+import { digestSequence, findEnzyme, reverseComplement } from "./digest";
 
 export interface AnnealingLimits {
   targetTm: number;
@@ -90,11 +90,14 @@ function ligationTails(
   if (protective.length < 3) {
     notes.push("Most enzymes cut poorly within 3 bases of the end of a fragment; check the supplier's table for this enzyme.");
   }
+  // Digesting the insert catches a degenerate site too: AccI reads GTMKAC, so GTATAC in the
+  // insert is cut although it does not match the GTCGAC the vector happens to carry.
   const insert = options.insert.toUpperCase();
-  for (const site of new Set([upstreamSite, downstreamSite])) {
-    if (insert.includes(site) || insert.includes(reverseComplement(site))) {
-      const enzyme = site === upstreamSite ? options.upstream.enzyme : options.downstream.enzyme;
-      notes.push(`${enzyme} also cuts inside the insert, so the digest will chop the insert apart.`);
+  for (const name of new Set([options.upstream.enzyme, options.downstream.enzyme])) {
+    const enzyme = findEnzyme(name);
+    const cuts = enzyme ? (digestSequence(insert, false, [enzyme])[0]?.sites.length ?? 0) : 0;
+    if (cuts) {
+      notes.push(`${name} cuts inside the insert ${cuts === 1 ? "once" : `${cuts} times`}, so the digest will chop the insert apart.`);
     }
   }
   // The bases outside the site only have to be there; the reverse primer carries them as typed.
@@ -191,6 +194,8 @@ export interface AnnealPair {
   reverse: string;
   /** What Primer3 measured for each region. */
   tm: { forward?: number; reverse?: number };
+  /** Which of the returned pairs this is, so its own hairpin can be reported. */
+  index: number;
 }
 
 /**
@@ -201,24 +206,28 @@ export function annealingFromPrimer3(
   result: { results: Array<{ forward: { sequence: string; tm?: string } | null; reverse: { sequence: string; tm?: string } | null }> },
   insert: string
 ): AnnealPair | null {
-  const pair = result.results.find(({ forward, reverse }) => forward && reverse);
-  if (!pair?.forward || !pair.reverse) return null;
   const template = insert.toUpperCase();
   // Primer3 was given the template with ambiguity codes as N, so the match is made against the
   // same text; the primers themselves are then cut from the real bases.
   const asGiven = template.replace(/[^ACGT]/g, "N");
-  const forward = pair.forward.sequence.toUpperCase();
-  const reverse = pair.reverse.sequence.toUpperCase();
-  if (!asGiven.startsWith(forward)) return null;
-  if (!asGiven.endsWith(reverseComplement(reverse))) return null;
-  const forwardTm = Number(pair.forward.tm);
-  const reverseTm = Number(pair.reverse.tm);
-  return {
-    forward: template.slice(0, forward.length),
-    reverse: reverseComplement(template.slice(template.length - reverse.length)),
-    tm: {
-      ...(Number.isFinite(forwardTm) ? { forward: forwardTm } : {}),
-      ...(Number.isFinite(reverseTm) ? { reverse: reverseTm } : {})
-    }
-  };
+  // Primer3 ranks its pairs, but a lower-ranked one may be the only pair that sits at both ends.
+  for (const [index, pair] of result.results.entries()) {
+    if (!pair.forward || !pair.reverse) continue;
+    const forward = pair.forward.sequence.toUpperCase();
+    const reverse = pair.reverse.sequence.toUpperCase();
+    if (!asGiven.startsWith(forward)) continue;
+    if (!asGiven.endsWith(reverseComplement(reverse))) continue;
+    const forwardTm = Number(pair.forward.tm);
+    const reverseTm = Number(pair.reverse.tm);
+    return {
+      index,
+      forward: template.slice(0, forward.length),
+      reverse: reverseComplement(template.slice(template.length - reverse.length)),
+      tm: {
+        ...(Number.isFinite(forwardTm) ? { forward: forwardTm } : {}),
+        ...(Number.isFinite(reverseTm) ? { reverse: reverseTm } : {})
+      }
+    };
+  }
+  return null;
 }
