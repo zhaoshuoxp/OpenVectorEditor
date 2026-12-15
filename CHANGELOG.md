@@ -1,13 +1,10 @@
 # Changelog
 
-## Unreleased
+## 2.3.0
 
 - Alignments can now use MAFFT 7.526, MUSCLE 5.3 or Clustal Omega 1.2.4 besides the built-in BioMSA. The Alignment panel gains a Method choice, MAFFT strategies (auto, FFT-NS-2, FFT-NS-i, L-INS-i, G-INS-i, E-INS-i) and Clustal Omega refinement iterations; the alignment tab names the method used. The aligners run locally and are fetched from checksum-pinned upstream releases while packaging, so they are not stored in the repository. Clustal Omega, and MUSCLE on macOS and Windows, are compiled from source because no self-contained binaries exist.
 - On macOS the system menu bar now only holds the OVE and Window menus, so File, Edit, View, Tools and Help are no longer listed twice. Their shortcuts (New Window, Open, Close, Cut, Copy, Paste) keep working, and Appearance moved to the OVE menu.
 - The Export and Import toolbar icons are swapped so Export shows an arrow leaving the tray and Import one entering it.
-
-## 2.3.0
-
 - Restyled the interface after classic desktop sequence editors such as SnapGene: grey gradient window chrome, colour-coded toolbar icons with captions (Save, Enzymes, Features, Align, Primers, ...), view tabs along the bottom of each pane, square-cornered menus with light-blue highlights, pale-yellow tooltips, gridded data tables and dialog-style tool panels, in both light and dark themes.
 - Map labels now use a proportional sans-serif font, and restriction enzyme names are drawn in plain dark text instead of salmon italics.
 - Fixed alignments doing nothing visible: the finished alignment now opens as its own closable editor tab, labelled with its alignment type.
