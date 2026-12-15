@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Alignments can now use MAFFT 7.526, MUSCLE 5.3 or Clustal Omega 1.2.4 besides the built-in BioMSA. The Alignment panel gains a Method choice, MAFFT strategies (auto, FFT-NS-2, FFT-NS-i, L-INS-i, G-INS-i, E-INS-i) and Clustal Omega refinement iterations; the alignment tab names the method used. The aligners run locally and are fetched from checksum-pinned upstream releases (Clustal Omega is compiled from source) while packaging, so they are not stored in the repository.
+- Alignments can now use MAFFT 7.526, MUSCLE 5.3 or Clustal Omega 1.2.4 besides the built-in BioMSA. The Alignment panel gains a Method choice, MAFFT strategies (auto, FFT-NS-2, FFT-NS-i, L-INS-i, G-INS-i, E-INS-i) and Clustal Omega refinement iterations; the alignment tab names the method used. The aligners run locally and are fetched from checksum-pinned upstream releases while packaging, so they are not stored in the repository. Clustal Omega, and MUSCLE on macOS and Windows, are compiled from source because no self-contained binaries exist.
 - On macOS the system menu bar now only holds the OVE and Window menus, so File, Edit, View, Tools and Help are no longer listed twice. Their shortcuts (New Window, Open, Close, Cut, Copy, Paste) keep working, and Appearance moved to the OVE menu.
 - The Export and Import toolbar icons are swapped so Export shows an arrow leaving the tray and Import one entering it.
 

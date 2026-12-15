@@ -43,7 +43,7 @@
     "validate-primer3:linux": "node scripts/validate-primer3-resources.js linux-x64 linux-arm64",
     "validate-primer3:all": "node scripts/validate-primer3-resources.js darwin-arm64 darwin-x64 win32-x64 linux-x64 linux-arm64",
     "prepare-aligners": "node scripts/prepare-aligners.js",
-    "build-clustalo": "bash scripts/build-clustalo.sh",
+    "build-aligners": "bash scripts/build-aligners.sh",
     "validate-aligners": "node scripts/validate-aligners.js",
     "validate-aligners:mac": "node scripts/validate-aligners.js darwin-arm64 darwin-x64",
     "validate-aligners:win": "node scripts/validate-aligners.js win32-x64",

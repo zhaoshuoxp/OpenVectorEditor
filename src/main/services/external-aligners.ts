@@ -251,7 +251,7 @@ export class ExternalAligners {
         if (code === 0) return finish();
         const detail = Buffer.concat(stderr).toString("utf8").trim().split(/\r?\n/).slice(-3).join(" ");
         finish(new Error(
-          signal ? `${label} was stopped.` : `${label} failed (exit code ${code})${detail ? `: ${detail}` : "."}`
+          signal ? `${label} was stopped (${signal})${detail ? `: ${detail}` : "."}` : `${label} failed (exit code ${code})${detail ? `: ${detail}` : "."}`
         ));
       });
     });

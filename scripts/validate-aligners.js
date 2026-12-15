@@ -3,11 +3,14 @@
  *
  *   node scripts/validate-aligners.js [target ...]      (default: the current platform)
  *
- * The files are produced by scripts/prepare-aligners.js (MAFFT, MUSCLE, checksum-pinned
- * downloads) and scripts/build-clustalo.sh (Clustal Omega, built from pinned sources).
+ * The files are produced by scripts/prepare-aligners.js (checksum-pinned downloads) and
+ * scripts/build-aligners.sh (programs built from pinned sources). On a macOS host every Mach-O
+ * program is also checked to load nothing but system libraries, so a binary that only works
+ * on the build machine (for example one linked against Homebrew) never ships.
  */
 const fs = require("fs");
 const path = require("path");
+const { spawnSync } = require("child_process");
 
 const projectRoot = path.resolve(__dirname, "..");
 const requested = process.argv.slice(2);
@@ -46,10 +49,41 @@ for (const target of targets) {
   }
 }
 
+function listFiles(directory) {
+  return fs.readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
+    const fullPath = path.join(directory, entry.name);
+    return entry.isDirectory() ? listFiles(fullPath) : [fullPath];
+  });
+}
+
+function isMachO(file) {
+  const header = Buffer.alloc(4);
+  const fd = fs.openSync(file, "r");
+  fs.readSync(fd, header, 0, 4, 0);
+  fs.closeSync(fd);
+  return [0xfeedfacf, 0xcffaedfe, 0xcafebabe].includes(header.readUInt32BE(0));
+}
+
+if (process.platform === "darwin") {
+  for (const target of targets.filter((item) => item.startsWith("darwin"))) {
+    const root = path.join(projectRoot, "bin", "aligners", target);
+    if (!fs.existsSync(root)) continue;
+    for (const file of listFiles(root).filter(isMachO)) {
+      const linked = spawnSync("otool", ["-L", file], { encoding: "utf8" }).stdout.split("\n").slice(1);
+      for (const line of linked) {
+        const library = line.trim().split(" ")[0];
+        if (library && !library.startsWith("/usr/lib/") && !library.startsWith("/System/Library/")) {
+          problems.push(`${path.relative(projectRoot, file)} loads a non-system library: ${library}`);
+        }
+      }
+    }
+  }
+}
+
 if (problems.length) {
   console.error("Bundled aligners are not ready:");
   problems.forEach((problem) => console.error(`  ${problem}`));
-  console.error("Run `npm run prepare-aligners -- <target>` and `scripts/build-clustalo.sh <target>` first.");
+  console.error("Run `npm run prepare-aligners -- <target>` and `npm run build-aligners -- <target>` first.");
   process.exit(1);
 }
 console.info(`Aligners ready for: ${targets.join(", ")}`);

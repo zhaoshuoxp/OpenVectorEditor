@@ -70,11 +70,11 @@ jobs:
             autoconf
             automake
             curl
-      - name: Prepare MAFFT and MUSCLE
+      - name: Prepare MAFFT
         run: npm run prepare-aligners -- win32-x64
-      - name: Build Clustal Omega
+      - name: Build Clustal Omega and MUSCLE
         shell: msys2 {0}
-        run: bash scripts/build-clustalo.sh win32-x64
+        run: bash scripts/build-aligners.sh win32-x64
       - run: npm run validate-aligners:win
       - name: Run real alignments with the bundled programs
         run: npx vitest run test/unit/external-aligners.integration.test.ts
@@ -104,13 +104,13 @@ jobs:
           node-version: 22.12.0
           cache: npm
       - run: npm ci
-      - name: Prepare MAFFT and MUSCLE
+      - name: Prepare MAFFT
         run: npm run prepare-aligners -- darwin-arm64 darwin-x64
-      - name: Build Clustal Omega
+      - name: Build Clustal Omega and MUSCLE
         run: |
           brew list automake >/dev/null 2>&1 || brew install automake
-          bash scripts/build-clustalo.sh darwin-x64
-          bash scripts/build-clustalo.sh darwin-arm64
+          bash scripts/build-aligners.sh darwin-x64
+          bash scripts/build-aligners.sh darwin-arm64
       - run: npm run validate-aligners:mac
       - name: Run real alignments with the bundled programs
         run: npx vitest run test/unit/external-aligners.integration.test.ts
@@ -166,7 +166,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends automake
-          bash scripts/build-clustalo.sh linux-x64
+          bash scripts/build-aligners.sh linux-x64
       - run: npm run validate-aligners:linux
       - name: Run real alignments with the bundled programs
         run: npx vitest run test/unit/external-aligners.integration.test.ts

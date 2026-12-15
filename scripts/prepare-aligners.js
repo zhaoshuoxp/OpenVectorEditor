@@ -3,10 +3,11 @@
  *
  *   node scripts/prepare-aligners.js [target ...]      (default: the current platform)
  *
- * MAFFT and MUSCLE come from their authors' official release packages, pinned by SHA-256.
- * Only the MAFFT helper programs used by the strategies the app offers are kept, and
- * universal macOS binaries are thinned to the target architecture. Clustal Omega has no
- * maintained binary releases, so it is compiled from source by scripts/build-clustalo.sh.
+ * MAFFT comes from its author's official release packages, and on Linux so does MUSCLE (a
+ * statically linked binary), all pinned by SHA-256. Only the MAFFT helper programs used by the
+ * strategies the app offers are kept, and universal macOS binaries are thinned to the target
+ * architecture. Clustal Omega, and MUSCLE on macOS and Windows (whose official binaries need
+ * libraries users do not have), are compiled from source by scripts/build-aligners.sh.
  *
  * Nothing downloaded here is executed. Archives are cached under .cache/aligners.
  */
@@ -42,21 +43,9 @@ const DOWNLOADS = {
   },
   mafftLicense: { url: `${MAFFT_BASE}/license.txt` },
   muscleLicense: { url: `https://raw.githubusercontent.com/rcedgar/muscle/v${MUSCLE_VERSION}/LICENSE` },
-  "muscle-darwin-arm64": {
-    url: `${MUSCLE_BASE}/muscle-osx-arm64.v${MUSCLE_VERSION}`,
-    sha256: "18ad328595ffa878c9d87bd9cb007e13c4ade81d9daec656a36d3ae244cb09f1"
-  },
-  "muscle-darwin-x64": {
-    url: `${MUSCLE_BASE}/muscle-osx-x86.v${MUSCLE_VERSION}`,
-    sha256: "0cfd18b7f7a95b5101ba8e86b4c50fce654247fce26deb6522eb4bb03744d70e"
-  },
   "muscle-linux-x64": {
     url: `${MUSCLE_BASE}/muscle-linux-x86.v${MUSCLE_VERSION}`,
     sha256: "318abeb951d786a3e2532714cc81ad3b3d8f79a2b517dc31316eeb5b694db2bc"
-  },
-  "muscle-win32-x64": {
-    url: `${MUSCLE_BASE}/muscle-win64.v${MUSCLE_VERSION}.exe`,
-    sha256: "a86637db99deb3efa1cb6762c4e3160ca33644608270eb167e4214f1f9409711"
   }
 };
 
@@ -208,6 +197,7 @@ async function prepareMafft(target, targetDir) {
 }
 
 async function prepareMuscle(target, targetDir) {
+  if (target !== "linux-x64") return; // built from source by scripts/build-aligners.sh
   const muscleDir = freshDirectory(path.join(targetDir, "muscle"));
   const executable = target.startsWith("win32") ? "muscle.exe" : "muscle";
   copyExecutable(await fetchVerified(`muscle-${target}`), path.join(muscleDir, executable));
@@ -225,7 +215,7 @@ async function main() {
     fs.mkdirSync(targetDir, { recursive: true });
     await prepareMafft(target, targetDir);
     await prepareMuscle(target, targetDir);
-    console.info(`Prepared MAFFT ${MAFFT_VERSION} and MUSCLE ${MUSCLE_VERSION} for ${target}.`);
+    console.info(`Prepared MAFFT ${MAFFT_VERSION}${target === "linux-x64" ? ` and MUSCLE ${MUSCLE_VERSION}` : ""} for ${target}.`);
   }
 }
 

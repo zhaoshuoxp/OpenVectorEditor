@@ -203,7 +203,7 @@ test("persists the theme choice and follows the system setting", async () => {
 
   const appearanceMenu = await application.evaluate(({ Menu }) =>
     Menu.getApplicationMenu()?.items
-      .find((item) => item.label === "View")?.submenu?.items
+      .find((item) => item.label === (process.platform === "darwin" ? "OVE" : "View"))?.submenu?.items
       .find((item) => item.label === "Appearance")?.submenu?.items
       .map((item) => ({ label: item.label, checked: item.checked }))
   );
