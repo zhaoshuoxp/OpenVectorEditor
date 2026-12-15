@@ -21,6 +21,9 @@ export interface ToolDefinition {
   render(context: ToolContext): ReactNode;
 }
 
+// Stable identity so the panel's effect runs once per mount.
+const listAlignmentMethods = () => window.desktopApi.listAlignmentMethods();
+
 const definitions: ToolDefinition[] = [
   {
     id: "primer-design",
@@ -41,6 +44,7 @@ const definitions: ToolDefinition[] = [
     render: ({ document, session, close }) => createElement(AlignmentPanel, {
       document,
       chooseFiles: () => window.desktopApi.chooseAlignmentFiles(),
+      listMethods: listAlignmentMethods,
       align: (request) => window.desktopApi.runAlignment(request),
       cancel: () => window.desktopApi.cancelAlignment(),
       apply: (result) => session.addAlignment(result),

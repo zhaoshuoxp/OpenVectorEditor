@@ -33,8 +33,16 @@ test("keeps the native application menu and editor menu", async () => {
       submenu: item.submenu?.items.map((child) => child.label)
     }))
   );
-  expect(nativeMenu?.map(({ label }) => label)).toEqual(expect.arrayContaining(["File", "Edit", "View", "Tools", "Window"]));
-  expect(nativeMenu?.find(({ label }) => label === "Tools")?.submenu).toContain("Primer Design");
+  if (process.platform === "darwin") {
+    // The system menu keeps only the app and window menus; documents use the editor's menu bar.
+    expect(nativeMenu?.map(({ label }) => label)).toEqual(["OVE", "Window"]);
+    expect(nativeMenu?.find(({ label }) => label === "Window")?.submenu).toEqual(
+      expect.arrayContaining(["New Window", "Open"])
+    );
+  } else {
+    expect(nativeMenu?.map(({ label }) => label)).toEqual(expect.arrayContaining(["File", "Edit", "View", "Tools", "Window"]));
+    expect(nativeMenu?.find(({ label }) => label === "Tools")?.submenu).toContain("Primer Design");
+  }
 
   const editorMenu = page.locator(".veMenuBarContainer");
   await expect(editorMenu).toContainText("File");
@@ -114,20 +122,62 @@ test("shows a finished alignment in its own editor tab", async () => {
 
   const alignmentTab = page.locator(".veTabActive").filter({ hasText: "pA11990 Alignment" });
   await expect(alignmentTab).toBeVisible();
-  await expect(page.getByText("Multiple Sequence Alignment")).toBeVisible();
+  await expect(page.getByText("Multiple Sequence Alignment · BioMSA")).toBeVisible();
   await alignmentTab.locator(".bp3-icon-small-cross").click();
   await expect(alignmentTab).toBeHidden();
 });
 
-test("keeps the native menu bar out of the window on Windows and Linux", async () => {
+for (const [method, label] of [["mafft", "MAFFT"], ["muscle", "MUSCLE"], ["clustalo", "Clustal Omega"]] as const) {
+  test(`aligns with the bundled ${label} when it is included`, async () => {
+    await application.evaluate(({ dialog }, filePath) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [filePath] });
+    }, path.resolve("pA11990.gb"));
+    await toolbarButton("alignmentTool").click();
+    const panel = page.getByRole("region", { name: "Alignment" });
+    const option = panel.getByLabel("Alignment algorithm").locator(`option[value="${method}"]`);
+    await option.waitFor({ state: "attached" });
+    const included = !(await option.evaluate((element) => (element as HTMLOptionElement).disabled));
+    if (!included) {
+      await panel.getByRole("button", { name: "Close Alignment" }).click();
+      test.skip(true, `${label} is not prepared under bin/aligners`);
+    }
+    await panel.getByLabel("Alignment algorithm").selectOption(method);
+    await panel.getByRole("button", { name: "Add Files…" }).click();
+    await expect(panel).toContainText("Added 1 sequence(s).");
+    await panel.getByRole("button", { name: "Create Alignment" }).click();
+    await expect(panel).toBeHidden({ timeout: 120_000 });
+
+    await expect(page.getByText(`Multiple Sequence Alignment · ${label}`)).toBeVisible();
+    const alignmentTab = page.locator(".veTabActive").filter({ hasText: "pA11990 Alignment" });
+    await alignmentTab.locator(".bp3-icon-small-cross").click();
+    await expect(alignmentTab).toBeHidden();
+  });
+}
+
+test("lists the document menus only once, inside the window", async () => {
   const visible = await application.evaluate(({ BrowserWindow }) =>
     BrowserWindow.getAllWindows()[0]!.isMenuBarVisible()
   );
   if (process.platform !== "darwin") expect(visible).toBe(false);
+  else {
+    const systemMenus = await application.evaluate(({ Menu }) =>
+      Menu.getApplicationMenu()!.items.filter((item) => item.visible).map((item) => item.label)
+    );
+    expect(systemMenus).toEqual(["OVE", "Window"]);
+  }
   await page.locator(".veMenuBarContainer").getByRole("button", { name: "File" }).click();
   await expect(page.locator(".bp3-menu-item").filter({ hasText: /^New Window/ })).toBeVisible();
   await expect(page.locator(".bp3-menu-item").filter({ hasText: /^Open…/ })).toBeVisible();
   await page.keyboard.press("Escape");
+});
+
+test("draws Export with an outgoing arrow and Import with an incoming one", async () => {
+  const arrowTip = (tool: string) =>
+    page.locator(`.ve-tool-container-${tool} svg path`).first().evaluate(
+      // Blueprint's glyphs start at the arrow head: near the top for "export", low for "import".
+      (path) => (path as SVGPathElement).getPointAtLength(0).y
+    );
+  expect(await arrowTip("downloadTool")).toBeLessThan(await arrowTip("importTool"));
 });
 
 test("persists the theme choice and follows the system setting", async () => {

@@ -27,6 +27,7 @@ import {
   type UpdateStatus
 } from "@ove/contracts";
 import { AlignmentService } from "./services/alignment-service";
+import { ExternalAligners } from "./services/external-aligners";
 import {
   atomicWriteSequenceDocument,
   alignmentFileFilters,
@@ -141,7 +142,10 @@ async function createWindow(launchContext: LaunchContext): Promise<BrowserWindow
   const record: WindowRecord = {
     browserWindow,
     launchContext,
-    alignmentService: new AlignmentService(),
+    alignmentService: new AlignmentService(undefined, new ExternalAligners({
+      root: alignerRoot(),
+      platform: process.platform
+    })),
     primer3Service: new Primer3Service(app, applicationRoot)
   };
   windows.set(webContentsId, record);
@@ -257,6 +261,10 @@ function registerIpcHandlers(): void {
     return record.alignmentService.align(alignmentRequestSchema.parse(input) as AlignmentRequest);
   });
 
+  ipcMain.handle(IPC_CHANNELS.listAlignmentMethods, (event) => {
+    return getRecord(event).alignmentService.listMethods();
+  });
+
   ipcMain.handle(IPC_CHANNELS.cancelAlignment, (event) => {
     getRecord(event).alignmentService.cancelAll();
   });
@@ -360,6 +368,13 @@ function applyTheme(theme: ThemeMode): void {
     theme,
     setTheme: (next) => void updatePreferences({ theme: next })
   });
+}
+
+/** Bundled MAFFT, MUSCLE and Clustal Omega for this platform (see scripts/prepare-aligners.js). */
+function alignerRoot(): string {
+  if (process.env.OVE_ALIGNERS_DIR) return process.env.OVE_ALIGNERS_DIR;
+  const resourceRoot = app.isPackaged ? process.resourcesPath : applicationRoot;
+  return path.join(resourceRoot, "bin", "aligners", `${process.platform}-${process.arch}`);
 }
 
 function currentWindowBackground(): string {

@@ -40,7 +40,7 @@ Only run this command for an application whose source you trust. It recursively 
 - Sandboxed preload: the renderer receives only the typed `DesktopApi`; arbitrary IPC channels are not exposed.
 - React 18 renderer: desktop state, compatibility theme and local analysis panels.
 - `EditorEngine`: the only application boundary allowed to read or update OVE editor state. `TeselagenOveAdapter` is the current implementation.
-- Local tools: Primer3 2.6.1, BioMSA Worker alignment, version checkpoints and auto annotation.
+- Local tools: Primer3 2.6.1, multiple and pairwise alignment with BioMSA, MAFFT, MUSCLE or Clustal Omega, version checkpoints and auto annotation.
 
 Internal sequence coordinates are 0-based inclusive. Displayed vector and Primer Design coordinates are converted explicitly at the UI boundary.
 
@@ -93,6 +93,18 @@ To rebuild the current platform binary from that release source:
 ```sh
 npm run prepare-primer3:source
 ```
+
+## Alignment programs
+
+Besides the built-in BioMSA, release packages include MAFFT 7.526, MUSCLE 5.3 and Clustal Omega 1.2.4 under `bin/aligners/<platform>-<arch>/`. They are not committed: packaging fetches MAFFT and MUSCLE from their official releases (pinned by SHA-256) and compiles Clustal Omega from its pinned source release. A build without them still runs and shows those methods as not included.
+
+```sh
+npm run prepare-aligners -- darwin-arm64   # or darwin-x64, linux-x64, win32-x64
+npm run build-clustalo -- darwin-arm64     # needs a C/C++ toolchain and automake; MSYS2 MINGW64 on Windows
+npm run validate-aligners
+```
+
+Set `OVE_ALIGNERS_DIR` to point a development build at another aligner folder.
 
 ## Compatibility acceptance
 

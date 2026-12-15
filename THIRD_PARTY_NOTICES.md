@@ -11,3 +11,11 @@ Primer3 is licensed under GPLv2. The complete license is included at `primer3-2.
 ## BioMSA 0.2.4
 
 BioMSA is distributed under the MIT license. It runs locally in a Node Worker; no sequence is sent to a remote service.
+
+## Multiple sequence aligners
+
+Release packages bundle three command-line aligners next to the built-in BioMSA. They run as local child processes; no sequence leaves the computer. None of them is committed to this repository: `scripts/prepare-aligners.js` and `scripts/build-clustalo.sh` fetch pinned, checksum-verified upstream releases while packaging, and each tool's license is installed beside its binary under `resources/bin/aligners/<platform>-<arch>/`.
+
+- **MAFFT 7.526** (Kazutaka Katoh), BSD-style license. Taken unmodified from the official packages at https://mafft.cbrc.jp/alignment/software/, keeping only the helper programs used by the offered strategies. The Windows package includes the MSYS2 runtime and tools (bash, coreutils and others) that MAFFT's own Windows distribution ships; their licenses and sources are available from https://www.msys2.org/.
+- **MUSCLE 5.3** (Robert C. Edgar), GPL-3.0. Official binaries from https://github.com/rcedgar/muscle/releases/tag/v5.3; corresponding source is the v5.3 tag of that repository.
+- **Clustal Omega 1.2.4** (Sievers et al.), GPL-2.0, statically linked with **argtable2 13** (LGPL-2.0). Built from https://github.com/GSLBiotech/clustal-omega/archive/refs/tags/1.2.4.tar.gz and https://prdownloads.sourceforge.net/argtable/argtable2-13.tar.gz without source changes; `SOURCE.txt` beside the binary records this.

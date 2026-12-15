@@ -1,10 +1,22 @@
-import type { AlignmentResult } from "@ove/contracts";
+import type { AlignmentMethod, AlignmentResult } from "@ove/contracts";
 
 export const ALIGNMENT_TYPE_LABELS: Record<AlignmentResult["mode"], string> = {
   multiple: "Multiple Sequence Alignment",
   pairwise: "Pairwise Alignment",
   reference: "Alignment to Reference"
 };
+
+const ALIGNMENT_METHOD_LABELS: Record<AlignmentMethod, string> = {
+  biomsa: "BioMSA",
+  mafft: "MAFFT",
+  muscle: "MUSCLE",
+  clustalo: "Clustal Omega"
+};
+
+/** Shown under the alignment name, e.g. "Multiple Sequence Alignment · MAFFT". */
+export function alignmentTypeLabel(alignment: Pick<AlignmentResult, "mode" | "method">): string {
+  return `${ALIGNMENT_TYPE_LABELS[alignment.mode]} · ${ALIGNMENT_METHOD_LABELS[alignment.method ?? "biomsa"]}`;
+}
 
 export interface PanelDefinition {
   id: string;

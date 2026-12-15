@@ -118,16 +118,41 @@ export interface AlignmentFile {
   document: SequenceDocument;
 }
 
+export const ALIGNMENT_METHODS = ["biomsa", "mafft", "muscle", "clustalo"] as const;
+export type AlignmentMethod = (typeof ALIGNMENT_METHODS)[number];
+
+/** MAFFT strategies, named as in the MAFFT manual. */
+export const MAFFT_STRATEGIES = ["auto", "fftns2", "fftnsi", "linsi", "ginsi", "einsi"] as const;
+export type MafftStrategy = (typeof MAFFT_STRATEGIES)[number];
+
+export interface AlignmentOptions {
+  mafftStrategy?: MafftStrategy;
+  /** Clustal Omega combined guide-tree/HMM iterations (0 disables iteration). */
+  clustaloIterations?: number;
+}
+
 export interface AlignmentRequest {
   sequences: AlignmentSequence[];
   mode: "multiple" | "pairwise" | "reference";
   autoTrim: boolean;
+  /** Defaults to the built-in BioMSA aligner. */
+  method?: AlignmentMethod;
+  options?: AlignmentOptions;
+}
+
+export interface AlignmentMethodInfo {
+  method: AlignmentMethod;
+  label: string;
+  version: string;
+  /** False when the bundled program is missing for this platform. */
+  available: boolean;
 }
 
 export interface AlignmentResult {
   id: string;
   name: string;
   mode: AlignmentRequest["mode"];
+  method?: AlignmentMethod;
   tracks: Array<{
     sequenceData: AlignmentSequence;
     alignmentData: {
@@ -175,6 +200,7 @@ export interface DesktopApi {
   runAlignment(request: AlignmentRequest): Promise<AlignmentResult>;
   cancelAlignment(): Promise<void>;
   chooseAlignmentFiles(): Promise<AlignmentFile[]>;
+  listAlignmentMethods(): Promise<AlignmentMethodInfo[]>;
   listRevisions(): Promise<DocumentRevision[]>;
   getRevision(id: string): Promise<DocumentRevision | null>;
   getPreferences(): Promise<AppPreferences>;
@@ -236,7 +262,15 @@ export const alignmentRequestSchema = z.object({
     .min(2)
     .max(100),
   mode: z.enum(["multiple", "pairwise", "reference"]),
-  autoTrim: z.boolean()
+  autoTrim: z.boolean(),
+  method: z.enum(ALIGNMENT_METHODS).optional(),
+  options: z
+    .object({
+      mafftStrategy: z.enum(MAFFT_STRATEGIES).optional(),
+      clustaloIterations: z.number().int().min(0).max(5).optional()
+    })
+    .strict()
+    .optional()
 });
 
 export const preferencesPatchSchema = z.object({

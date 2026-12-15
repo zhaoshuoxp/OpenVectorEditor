@@ -9,3 +9,6 @@ blob-report/
 *.log
 .env
 .DS_Store
+
+# Third-party aligners are fetched and built at packaging time.
+bin/aligners/

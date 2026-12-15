@@ -11,7 +11,7 @@ import type {
   SequenceSelection
 } from "@ove/contracts";
 export { getRangeSequence, normalizeDnaSequence } from "./sequence";
-import { ALIGNMENT_TYPE_LABELS, withAlignmentPanel, type PanelDefinition } from "./panels";
+import { alignmentTypeLabel, withAlignmentPanel, type PanelDefinition } from "./panels";
 export { withAlignmentPanel } from "./panels";
 
 export const AXIS_FONT_SCALE_VALUES = [33, 50, 75, 100, 125, 150, 200] as const;
@@ -308,7 +308,7 @@ export class TeselagenOveAdapter implements EditorEngine {
         instance.addAlignment({
           id: alignment.id,
           name: alignment.name,
-          alignmentType: ALIGNMENT_TYPE_LABELS[alignment.mode],
+          alignmentType: alignmentTypeLabel(alignment),
           ...(alignment.pairwiseTracks?.length
             ? { pairwiseAlignments: alignment.pairwiseTracks }
             : { alignmentTracks: alignment.tracks })

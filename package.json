@@ -42,6 +42,12 @@
     "validate-primer3:win": "node scripts/validate-primer3-resources.js win32-x64",
     "validate-primer3:linux": "node scripts/validate-primer3-resources.js linux-x64 linux-arm64",
     "validate-primer3:all": "node scripts/validate-primer3-resources.js darwin-arm64 darwin-x64 win32-x64 linux-x64 linux-arm64",
+    "prepare-aligners": "node scripts/prepare-aligners.js",
+    "build-clustalo": "bash scripts/build-clustalo.sh",
+    "validate-aligners": "node scripts/validate-aligners.js",
+    "validate-aligners:mac": "node scripts/validate-aligners.js darwin-arm64 darwin-x64",
+    "validate-aligners:win": "node scripts/validate-aligners.js win32-x64",
+    "validate-aligners:linux": "node scripts/validate-aligners.js linux-x64",
     "validate-preload": "node scripts/validate-preload-build.js",
     "validate-renderer": "node scripts/validate-renderer-build.js",
     "package": "npm run build && npm run validate-primer3 && electron-builder --publish never",
@@ -98,6 +104,13 @@
       {
         "from": "bin/primer3",
         "to": "bin/primer3",
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
+        "from": "bin/aligners/${platform}-${arch}",
+        "to": "bin/aligners/${platform}-${arch}",
         "filter": [
           "**/*"
         ]

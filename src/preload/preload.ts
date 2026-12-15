@@ -17,6 +17,7 @@ const desktopApi: DesktopApi = {
   runAlignment: (request) => ipcRenderer.invoke(IPC_CHANNELS.runAlignment, request),
   cancelAlignment: () => ipcRenderer.invoke(IPC_CHANNELS.cancelAlignment),
   chooseAlignmentFiles: () => ipcRenderer.invoke(IPC_CHANNELS.chooseAlignmentFiles),
+  listAlignmentMethods: () => ipcRenderer.invoke(IPC_CHANNELS.listAlignmentMethods),
   listRevisions: () => ipcRenderer.invoke(IPC_CHANNELS.listRevisions),
   getRevision: (id) => ipcRenderer.invoke(IPC_CHANNELS.getRevision, id),
   getPreferences: () => ipcRenderer.invoke(IPC_CHANNELS.getPreferences),

@@ -16,40 +16,85 @@ const THEME_LABELS: Record<ThemeMode, string> = {
 };
 
 export function installApplicationMenu(actions: MenuActions): void {
-  const isMac = process.platform === "darwin";
-  const template: MenuItemConstructorOptions[] = [
-    ...(isMac
-      ? [
-          {
-            label: "OVE",
-            submenu: [
-              { role: "about" as const },
-              { type: "separator" as const },
-              { role: "services" as const },
-              { type: "separator" as const },
-              { role: "hide" as const },
-              { role: "hideOthers" as const },
-              { role: "unhide" as const },
-              { type: "separator" as const },
-              { role: "quit" as const }
-            ]
-          }
-        ]
-      : []),
+  const template = process.platform === "darwin" ? macTemplate(actions) : defaultTemplate(actions);
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
+function appearanceSubmenu(actions: MenuActions): MenuItemConstructorOptions[] {
+  return (Object.keys(THEME_LABELS) as ThemeMode[]).map((theme) => ({
+    label: THEME_LABELS[theme],
+    type: "radio" as const,
+    checked: actions.theme === theme,
+    click: () => actions.setTheme(theme)
+  }));
+}
+
+/**
+ * macOS always shows the application menu at the top of the screen, while the document
+ * commands (File, Edit, View, Tools, Help) live in the editor's own menu bar inside the
+ * window. Showing both would list every menu twice, so the system menu only carries the
+ * app and window menus. The document shortcuts stay registered as hidden items, which
+ * macOS still triggers (acceleratorWorksWhenHidden defaults to true there).
+ */
+function macTemplate(actions: MenuActions): MenuItemConstructorOptions[] {
+  const hidden = (item: MenuItemConstructorOptions): MenuItemConstructorOptions => ({
+    ...item,
+    visible: false,
+    acceleratorWorksWhenHidden: true
+  });
+  return [
+    {
+      label: "OVE",
+      submenu: [
+        { role: "about" },
+        { type: "separator" },
+        { label: "Appearance", submenu: appearanceSubmenu(actions) },
+        { type: "separator" },
+        { role: "services" },
+        { type: "separator" },
+        { role: "hide" },
+        { role: "hideOthers" },
+        { role: "unhide" },
+        { type: "separator" },
+        { role: "quit" }
+      ]
+    },
+    {
+      label: "Window",
+      submenu: [
+        { role: "minimize" },
+        { role: "zoom" },
+        { role: "togglefullscreen" },
+        { type: "separator" },
+        { role: "resetZoom" },
+        { role: "zoomIn" },
+        { role: "zoomOut" },
+        { type: "separator" },
+        { role: "front" },
+        { type: "separator" },
+        { role: "window" },
+        hidden({ label: "New Window", accelerator: "CmdOrCtrl+N", click: actions.createNewWindow }),
+        hidden({ label: "Open", accelerator: "CmdOrCtrl+O", click: () => void actions.openFiles() }),
+        hidden({ role: "close" }),
+        hidden({ role: "cut" }),
+        hidden({ role: "copy" }),
+        hidden({ role: "paste" }),
+        hidden({ role: "reload" }),
+        hidden({ role: "toggleDevTools" })
+      ]
+    }
+  ];
+}
+
+/** Windows and Linux: attached for its accelerators, but the menu bar itself is hidden. */
+function defaultTemplate(actions: MenuActions): MenuItemConstructorOptions[] {
+  return [
     {
       label: "File",
       submenu: [
-        {
-          label: "New File",
-          accelerator: "CmdOrCtrl+N",
-          click: actions.createNewWindow
-        },
-        {
-          label: "Open",
-          accelerator: "CmdOrCtrl+O",
-          click: () => void actions.openFiles()
-        },
-        isMac ? { role: "close" } : { role: "quit" }
+        { label: "New File", accelerator: "CmdOrCtrl+N", click: actions.createNewWindow },
+        { label: "Open", accelerator: "CmdOrCtrl+O", click: () => void actions.openFiles() },
+        { role: "quit" }
       ]
     },
     {
@@ -67,46 +112,20 @@ export function installApplicationMenu(actions: MenuActions): void {
         { role: "zoomIn" },
         { role: "zoomOut" },
         { type: "separator" },
-        {
-          label: "Appearance",
-          submenu: (Object.keys(THEME_LABELS) as ThemeMode[]).map((theme) => ({
-            label: THEME_LABELS[theme],
-            type: "radio" as const,
-            checked: actions.theme === theme,
-            click: () => actions.setTheme(theme)
-          }))
-        },
+        { label: "Appearance", submenu: appearanceSubmenu(actions) },
         { type: "separator" },
         { role: "togglefullscreen" }
       ]
     },
     {
       label: "Tools",
-      submenu: [
-        {
-          label: "Primer Design",
-          click: actions.openPrimerDesign
-        }
-      ]
+      submenu: [{ label: "Primer Design", click: actions.openPrimerDesign }]
     },
     {
       label: "Window",
-      submenu: [
-        { role: "minimize" },
-        { role: "zoom" },
-        ...(isMac
-          ? [
-              { type: "separator" as const },
-              { role: "front" as const },
-              { type: "separator" as const },
-              { role: "window" as const }
-            ]
-          : [{ role: "close" as const }])
-      ]
+      submenu: [{ role: "minimize" }, { role: "zoom" }, { role: "close" }]
     }
   ];
-
-  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
 export function focusedWindow(): BrowserWindow | undefined {

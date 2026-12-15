@@ -60,6 +60,24 @@ jobs:
           node-version: 22.12.0
           cache: npm
       - run: npm ci
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: >-
+            mingw-w64-x86_64-gcc
+            make
+            autoconf
+            automake
+            curl
+      - name: Prepare MAFFT and MUSCLE
+        run: npm run prepare-aligners -- win32-x64
+      - name: Build Clustal Omega
+        shell: msys2 {0}
+        run: bash scripts/build-clustalo.sh win32-x64
+      - run: npm run validate-aligners:win
+      - name: Run real alignments with the bundled programs
+        run: npx vitest run test/unit/external-aligners.integration.test.ts
       - name: Build the NSIS installer
         run: npm run package:win
         env:
@@ -86,6 +104,16 @@ jobs:
           node-version: 22.12.0
           cache: npm
       - run: npm ci
+      - name: Prepare MAFFT and MUSCLE
+        run: npm run prepare-aligners -- darwin-arm64 darwin-x64
+      - name: Build Clustal Omega
+        run: |
+          brew list automake >/dev/null 2>&1 || brew install automake
+          bash scripts/build-clustalo.sh darwin-x64
+          bash scripts/build-clustalo.sh darwin-arm64
+      - run: npm run validate-aligners:mac
+      - name: Run real alignments with the bundled programs
+        run: npx vitest run test/unit/external-aligners.integration.test.ts
       - name: Detect macOS signing certificate
         id: mac-signing
         shell: bash
@@ -132,6 +160,16 @@ jobs:
           node-version: 22.12.0
           cache: npm
       - run: npm ci
+      - name: Prepare MAFFT and MUSCLE
+        run: npm run prepare-aligners -- linux-x64
+      - name: Build Clustal Omega
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends automake
+          bash scripts/build-clustalo.sh linux-x64
+      - run: npm run validate-aligners:linux
+      - name: Run real alignments with the bundled programs
+        run: npx vitest run test/unit/external-aligners.integration.test.ts
       - name: Build the AppImage
         run: npm run package:linux
       - uses: actions/upload-artifact@v7

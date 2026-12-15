@@ -1,9 +1,12 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type {
   AlignmentFile,
+  AlignmentMethod,
+  AlignmentMethodInfo,
   AlignmentRequest,
   AlignmentResult,
   AlignmentSequence,
+  MafftStrategy,
   SequenceDocument
 } from "@ove/contracts";
 import { documentToAlignmentSequence } from "../domain/sequence";
@@ -13,17 +16,59 @@ interface AlignmentPanelProps {
   document: SequenceDocument;
   close(): void;
   chooseFiles(): Promise<AlignmentFile[]>;
+  listMethods(): Promise<AlignmentMethodInfo[]>;
   align(request: AlignmentRequest): Promise<AlignmentResult>;
   cancel(): Promise<void>;
   apply(result: AlignmentResult): void;
 }
 
-export function AlignmentPanel({ document, close, chooseFiles, align, cancel, apply }: AlignmentPanelProps) {
+const BUILT_IN_METHOD: AlignmentMethodInfo = {
+  method: "biomsa",
+  label: "BioMSA (built-in)",
+  version: "0.2.4",
+  available: true
+};
+
+const METHOD_HELP: Record<AlignmentMethod, string> = {
+  biomsa: "Progressive alignment in JavaScript. Always available; fine for a handful of similar sequences.",
+  mafft: "Fast and accurate for most nucleotide alignments. L-INS-i is the most accurate for fewer than ~200 sequences.",
+  muscle: "MUSCLE 5 progressive alignment with refinement; accurate for small to medium sets.",
+  clustalo: "Clustal Omega guided by HMM profiles; designed mainly for proteins, slower on long DNA."
+};
+
+const MAFFT_STRATEGY_LABELS: Record<MafftStrategy, string> = {
+  auto: "Auto (choose by data size)",
+  fftns2: "FFT-NS-2 (fast)",
+  fftnsi: "FFT-NS-i (iterative refinement)",
+  linsi: "L-INS-i (accurate, local pairs)",
+  ginsi: "G-INS-i (global, similar lengths)",
+  einsi: "E-INS-i (long unalignable gaps)"
+};
+
+export function AlignmentPanel({ document, close, chooseFiles, listMethods, align, cancel, apply }: AlignmentPanelProps) {
   const [sequences, setSequences] = useState<AlignmentSequence[]>([
     documentToAlignmentSequence(document, "Current Sequence")
   ]);
   const [mode, setMode] = useState<AlignmentRequest["mode"]>("multiple");
   const [autoTrim, setAutoTrim] = useState(true);
+  const [methods, setMethods] = useState<AlignmentMethodInfo[]>([BUILT_IN_METHOD]);
+  const [method, setMethod] = useState<AlignmentMethod>("biomsa");
+  const [mafftStrategy, setMafftStrategy] = useState<MafftStrategy>("auto");
+  const [clustaloIterations, setClustaloIterations] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    void listMethods()
+      .then((available) => {
+        if (active && available.length) setMethods(available);
+      })
+      .catch(() => {
+        // Keep the built-in aligner when the bundled programs cannot be listed.
+      });
+    return () => {
+      active = false;
+    };
+  }, [listMethods]);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("Add one or more sequences to create an offline alignment.");
   const [isError, setIsError] = useState(false);
@@ -54,10 +99,21 @@ export function AlignmentPanel({ document, close, chooseFiles, align, cancel, ap
       return;
     }
     setBusy(true);
-    setStatus("Running BioMSA locally…");
+    const methodInfo = methods.find((item) => item.method === method) ?? BUILT_IN_METHOD;
+    setStatus(`Running ${methodInfo.label} locally…`);
     setIsError(false);
     try {
-      const result = await align({ sequences, mode, autoTrim });
+      const result = await align({
+        sequences,
+        mode,
+        autoTrim,
+        method,
+        options: method === "mafft"
+          ? { mafftStrategy }
+          : method === "clustalo"
+            ? { clustaloIterations }
+            : {}
+      });
       apply(result);
       setStatus(`Alignment complete: ${sequences.length} sequences.`);
       close();
@@ -100,7 +156,57 @@ export function AlignmentPanel({ document, close, chooseFiles, align, cancel, ap
         </section>
 
         <section className="toolCard">
-          <h2>Alignment Method</h2>
+          <h2>Algorithm</h2>
+          <div className="toolFields">
+            <label className="toolField">
+              <span>Method</span>
+              <select
+                aria-label="Alignment algorithm"
+                value={method}
+                onChange={(event) => setMethod(event.target.value as AlignmentMethod)}
+              >
+                {methods.map((item) => (
+                  <option key={item.method} value={item.method} disabled={!item.available}>
+                    {item.method === "biomsa" ? item.label : `${item.label} ${item.version}`}
+                    {item.available ? "" : " (not included in this build)"}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {method === "mafft" && (
+              <label className="toolField">
+                <span>Strategy</span>
+                <select
+                  aria-label="MAFFT strategy"
+                  value={mafftStrategy}
+                  onChange={(event) => setMafftStrategy(event.target.value as MafftStrategy)}
+                >
+                  {(Object.keys(MAFFT_STRATEGY_LABELS) as MafftStrategy[]).map((strategy) => (
+                    <option key={strategy} value={strategy}>{MAFFT_STRATEGY_LABELS[strategy]}</option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {method === "clustalo" && (
+              <label className="toolField">
+                <span>Iterations</span>
+                <select
+                  aria-label="Clustal Omega iterations"
+                  value={clustaloIterations}
+                  onChange={(event) => setClustaloIterations(Number(event.target.value))}
+                >
+                  {[0, 1, 2, 3, 4, 5].map((count) => (
+                    <option key={count} value={count}>{count === 0 ? "None (default)" : count}</option>
+                  ))}
+                </select>
+              </label>
+            )}
+          </div>
+          <p className="toolCard__help">{METHOD_HELP[method]}</p>
+        </section>
+
+        <section className="toolCard">
+          <h2>Alignment Type</h2>
           <div className="toolChoices">
             <label><input type="radio" checked={mode === "multiple"} onChange={() => setMode("multiple")} /> Multiple sequence alignment</label>
             <label><input type="radio" checked={mode === "pairwise"} onChange={() => setMode("pairwise")} /> Pairwise to current vector</label>

@@ -1,7 +1,13 @@
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { Worker } from "node:worker_threads";
-import type { AlignmentRequest, AlignmentResult, AlignmentSequence } from "@ove/contracts";
+import type {
+  AlignmentMethodInfo,
+  AlignmentRequest,
+  AlignmentResult,
+  AlignmentSequence
+} from "@ove/contracts";
+import type { ExternalAligners } from "./external-aligners";
 
 const alignmentTimeoutMilliseconds = 60_000;
 
@@ -14,8 +20,16 @@ export class AlignmentService {
   private readonly activeWorkers = new Set<Worker>();
 
   public constructor(
-    private readonly workerPath = path.join(__dirname, "alignment-worker.cjs")
+    private readonly workerPath = path.join(__dirname, "alignment-worker.cjs"),
+    private readonly externalAligners?: ExternalAligners
   ) {}
+
+  public listMethods(): AlignmentMethodInfo[] {
+    return [
+      { method: "biomsa", label: "BioMSA (built-in)", version: "0.2.4", available: true },
+      ...(this.externalAligners?.list() ?? [])
+    ];
+  }
 
   public async align(request: AlignmentRequest): Promise<AlignmentResult> {
     const sequences = request.sequences.map((sequence) =>
@@ -25,7 +39,8 @@ export class AlignmentService {
       request.mode === "multiple"
         ? [sequences.map(({ sequence }) => sequence)]
         : sequences.slice(1).map((sequence) => [sequences[0]!.sequence, sequence.sequence]);
-    const alignedGroups = await this.runWorker(groups);
+    const method = request.method ?? "biomsa";
+    const alignedGroups = await this.alignGroups(groups, request);
     const id = randomUUID();
 
     if (request.mode === "multiple") {
@@ -33,6 +48,7 @@ export class AlignmentService {
         id,
         name: `${sequences[0]!.name} Alignment`,
         mode: request.mode,
+        method,
         tracks: toTracks(sequences, alignedGroups[0] ?? [])
       };
     }
@@ -44,6 +60,7 @@ export class AlignmentService {
       id,
       name: `${sequences[0]!.name} Alignment`,
       mode: request.mode,
+      method,
       tracks: pairwiseTracks[0] ?? [],
       pairwiseTracks
     };
@@ -52,6 +69,18 @@ export class AlignmentService {
   public cancelAll(): void {
     for (const worker of this.activeWorkers) void worker.terminate();
     this.activeWorkers.clear();
+    this.externalAligners?.cancelAll();
+  }
+
+  private async alignGroups(groups: string[][], request: AlignmentRequest): Promise<string[][]> {
+    const method = request.method ?? "biomsa";
+    if (method === "biomsa") return this.runWorker(groups);
+    if (!this.externalAligners) throw new Error(`The ${method} aligner is not configured.`);
+    const aligned: string[][] = [];
+    for (const group of groups) {
+      aligned.push(await this.externalAligners.align(method, group, request.options));
+    }
+    return aligned;
   }
 
   private runWorker(groups: string[][]): Promise<string[][]> {

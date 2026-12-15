@@ -8,6 +8,7 @@ export const IPC_CHANNELS = {
   runAlignment: "desktop:run-alignment",
   cancelAlignment: "desktop:cancel-alignment",
   chooseAlignmentFiles: "desktop:choose-alignment-files",
+  listAlignmentMethods: "desktop:list-alignment-methods",
   listRevisions: "desktop:list-revisions",
   getRevision: "desktop:get-revision",
   getPreferences: "desktop:get-preferences",
