@@ -17,6 +17,7 @@ import {
 import { TOOL_REGISTRY } from "./tools/registry";
 import { ThemeSwitch, usePrefersDark } from "./theme";
 import { releaseCircularLabelWidths } from "./map-labels";
+import { describeError } from "./errors";
 
 const originalTitle = "Open Vector Editor";
 
@@ -24,6 +25,7 @@ export function App() {
   const hostRef = useRef<HTMLDivElement>(null);
   const sessionRef = useRef<EditorSession | null>(null);
   const preferencesRef = useRef<AppPreferences | null>(null);
+  const hasFileRef = useRef(false);
   const [launch, setLaunch] = useState<LaunchContext | null>(null);
   const [preferences, setPreferences] = useState<AppPreferences | null>(null);
   const [activeTool, setActiveTool] = useState<AuxiliaryTool | null>(null);
@@ -48,6 +50,8 @@ export function App() {
         const migratedPreferences = await migrateLegacyPreferences(savedPreferences);
         if (!active) return;
         preferencesRef.current = migratedPreferences;
+        hasFileRef.current = Boolean(context.filePath);
+        context.notices?.forEach(notifyWarning);
         setLaunch(context);
         setPreferences(migratedPreferences);
       })
@@ -75,21 +79,17 @@ export function App() {
         onNewWindow: () => void window.desktopApi.newWindow(),
         onOpenFiles: () => void window.desktopApi.openFiles(),
         onRename: setTitle,
+        onImport: (imported) => {
+          // Save used to write the imported sequence over the file this window was opened from.
+          const hadFile = hasFileRef.current;
+          hasFileRef.current = false;
+          void window.desktopApi.detachFile();
+          setLaunch((current) => current ? { document: imported } : current);
+          setTitle(imported.name);
+          if (hadFile) notifyWarning("The imported sequence replaced the one in this window. Save will ask for a new file.");
+        },
         onSave: async (mode, document, onSuccess) => {
-          const result = await window.desktopApi.saveDocument({ mode, document });
-          if (result.canceled) return;
-          const savedDocument = {
-            ...document,
-            ...(result.documentName ? { name: result.documentName } : {})
-          };
-          sessionRef.current?.updateDocument(savedDocument);
-          setLaunch((current) => current
-            ? { document: savedDocument, ...(result.filePath ? { filePath: result.filePath } : {}) }
-            : current
-          );
-          setTitle(savedDocument.name);
-          onSuccess();
-          notifySuccess(`Sequence saved to ${result.filePath ?? "file"}`);
+          if (await saveDocument(mode, document)) onSuccess();
         }
       });
     } catch (error) {
@@ -100,7 +100,23 @@ export function App() {
     sessionRef.current = session;
     const stopReleasingLabels = releaseCircularLabelWidths(editorNode);
     setTitle(launch.document.name);
+
+    // The main process asks before closing a window with unsaved changes, so it is told
+    // whenever that state flips: after anything the user does, and on a timer for the rest.
+    let reportedEdited = false;
+    const reportEdited = (): void => {
+      const edited = session.isDirty();
+      if (edited === reportedEdited) return;
+      reportedEdited = edited;
+      void window.desktopApi.setDocumentEdited(edited);
+    };
+    const reportSoon = (): void => void window.setTimeout(reportEdited, 0);
+    const editEvents = ["keyup", "mouseup", "paste", "cut", "drop"] as const;
+    editEvents.forEach((type) => window.addEventListener(type, reportSoon, true));
+    const editedTimer = window.setInterval(reportEdited, 300);
     return () => {
+      window.clearInterval(editedTimer);
+      editEvents.forEach((type) => window.removeEventListener(type, reportSoon, true));
       stopReleasingLabels();
       sessionRef.current = null;
       session.destroy();
@@ -128,6 +144,8 @@ export function App() {
     const removeNative = window.desktopApi.onNativeCommand((command) => {
       if (command === "primer-design") setActiveTool("primer-design");
       if (command === "open-file") void window.desktopApi.openFiles();
+      // Sent when the user chose "Save" in the unsaved-changes prompt.
+      if (command === "save" && sessionRef.current) void saveDocument("save", sessionRef.current.getDocument());
     });
     const removeUpdate = window.desktopApi.onUpdateStatus(setUpdateStatus);
     const removePreferences = window.desktopApi.onPreferencesChanged(applyPreferences);
@@ -137,6 +155,33 @@ export function App() {
       removePreferences();
     };
   }, []);
+
+  /** Writes the document through the main process. False when cancelled or when it failed. */
+  async function saveDocument(mode: "save" | "saveAs", document: SequenceDocument): Promise<boolean> {
+    let result;
+    try {
+      result = await window.desktopApi.saveDocument({ mode, document });
+    } catch (error) {
+      notifyError(`The sequence could not be saved: ${describeError(error, "unknown error")}`);
+      return false;
+    }
+    if (result.canceled) return false;
+    const savedDocument = {
+      ...document,
+      ...(result.documentName ? { name: result.documentName } : {})
+    };
+    sessionRef.current?.updateDocument(savedDocument);
+    sessionRef.current?.markSaved();
+    hasFileRef.current = Boolean(result.filePath);
+    setLaunch((current) => current
+      ? { document: savedDocument, ...(result.filePath ? { filePath: result.filePath } : {}) }
+      : current
+    );
+    setTitle(savedDocument.name);
+    notifySuccess(`Sequence saved to ${result.filePath ?? "file"}`);
+    if (result.warning) notifyWarning(result.warning);
+    return true;
+  }
 
   function applyPreferences(next: AppPreferences): void {
     preferencesRef.current = next;
@@ -239,6 +284,16 @@ function applyAxisFontScale(percent: AxisFontScale): void {
 
 function notifySuccess(message: string): void {
   if (window.toastr) window.toastr.success(message);
+}
+
+function notifyWarning(message: string): void {
+  if (window.toastr) window.toastr.warning(message);
+  else console.warn(message);
+}
+
+function notifyError(message: string): void {
+  if (window.toastr) window.toastr.error(message);
+  else console.error(message);
 }
 
 const LEGACY_DARK_MODE_KEY = "isDarkMode";

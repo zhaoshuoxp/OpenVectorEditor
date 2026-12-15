@@ -1,10 +1,12 @@
-import { BrowserWindow, Menu, type MenuItemConstructorOptions } from "electron";
+import { BrowserWindow, Menu, type BaseWindow, type MenuItemConstructorOptions } from "electron";
 import type { ThemeMode } from "@ove/contracts";
 
 interface MenuActions {
   createNewWindow(): void;
   openFiles(): Promise<void>;
   openPrimerDesign(): void;
+  /** Replaces the built-in reload roles, which drop unsaved changes without asking. */
+  reloadWindow(target: BaseWindow | undefined, ignoreCache: boolean): void;
   theme: ThemeMode;
   setTheme(theme: ThemeMode): void;
 }
@@ -79,11 +81,19 @@ function macTemplate(actions: MenuActions): MenuItemConstructorOptions[] {
         hidden({ role: "cut" }),
         hidden({ role: "copy" }),
         hidden({ role: "paste" }),
-        hidden({ role: "reload" }),
+        hidden(reloadItem(actions, false)),
         hidden({ role: "toggleDevTools" })
       ]
     }
   ];
+}
+
+function reloadItem(actions: MenuActions, ignoreCache: boolean): MenuItemConstructorOptions {
+  return {
+    label: ignoreCache ? "Force Reload" : "Reload",
+    accelerator: ignoreCache ? "CmdOrCtrl+Shift+R" : "CmdOrCtrl+R",
+    click: (_item, target) => actions.reloadWindow(target, ignoreCache)
+  };
 }
 
 /** Windows and Linux: attached for its accelerators, but the menu bar itself is hidden. */
@@ -104,8 +114,8 @@ function defaultTemplate(actions: MenuActions): MenuItemConstructorOptions[] {
     {
       label: "View",
       submenu: [
-        { role: "reload" },
-        { role: "forceReload" },
+        reloadItem(actions, false),
+        reloadItem(actions, true),
         { role: "toggleDevTools" },
         { type: "separator" },
         { role: "resetZoom" },

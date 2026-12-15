@@ -32,6 +32,8 @@ export interface EditorMountOptions {
   /** Desktop file actions surfaced in the editor's File menu. */
   onNewWindow?(): void;
   onOpenFiles?(): void;
+  /** The Import tool replaced the document with another sequence. */
+  onImport?(document: SequenceDocument): void;
   onRename(name: string): void;
   onSave(
     mode: "save" | "saveAs",
@@ -43,7 +45,11 @@ export interface EditorMountOptions {
 export interface EditorSession {
   getDocument(): SequenceDocument;
   getSelection(): SequenceSelection | null;
+  /** Replaces the document. Counts as an unsaved change until markSaved() is called. */
   updateDocument(document: SequenceDocument, clearHistory?: boolean): void;
+  /** True while the editor holds changes made since it was mounted or last marked as saved. */
+  isDirty(): boolean;
+  markSaved(): void;
   addAlignment(alignment: AlignmentResult): void;
   setAxisFontScalePercent(percent: AxisFontScale): void;
   refreshMenus(): void;
@@ -93,7 +99,8 @@ function makeMenuFilter(options: EditorMountOptions) {
       exportMenu.submenu = [
         { cmd: "exportSequenceAsGenbank" },
         {
-          cmd: options.document.proteinSequence && !options.document.sequence
+          // Parsed protein documents carry both `sequence` and `proteinSequence`.
+          cmd: options.document.isProtein === true
             ? "exportProteinSequenceAsFasta"
             : "exportDNASequenceAsFasta",
           text: "Export Sequence As Fasta"
@@ -196,13 +203,17 @@ export class TeselagenOveAdapter implements EditorEngine {
     const menuFilter = makeMenuFilter(currentOptions);
     let instance: OveEditorInstance;
 
+    // OVE marks the document as saved as soon as a promise returned from here settles, even
+    // when the save was cancelled or failed. Returning nothing leaves that to onSuccess.
     const saveHandler = (mode: "save" | "saveAs") =>
-      async (
+      (
         _event: unknown,
         document: SequenceDocument,
         _editorProps: unknown,
         onSuccess: () => void
-      ): Promise<void> => currentOptions.onSave(mode, document, onSuccess);
+      ): void => {
+        void currentOptions.onSave(mode, document, onSuccess);
+      };
 
     instance = createVectorEditor(container, {
       editorName,
@@ -220,8 +231,14 @@ export class TeselagenOveAdapter implements EditorEngine {
       onRename: currentOptions.onRename,
       onSave: saveHandler("save"),
       onSaveAs: saveHandler("saveAs"),
+      // Returning the document lets OVE load it as an edit of its own: it gets a new state id
+      // (so it counts as unsaved), the map switches between circular and linear, and OVE
+      // confirms the import. The desktop shell is told so Save stops targeting the old file.
       onImport: (document: SequenceDocument) => {
-        updateDocument(document);
+        currentOptions = { ...currentOptions, document };
+        instance.updateEditor({ menuFilter: makeMenuFilter(currentOptions) });
+        currentOptions.onImport?.(document);
+        return document;
       },
       PropertiesProps: {
         propertiesList: [
@@ -270,9 +287,16 @@ export class TeselagenOveAdapter implements EditorEngine {
       }
     });
 
+    // OVE gives the sequence data a new id on every edit and restores the old one on undo, so
+    // comparing ids tells whether the document differs from what was last loaded or saved.
+    const stateId = (): unknown => instance.getState().sequenceData?.stateTrackingId;
+    let savedStateId: unknown;
+    // Documents pushed in from outside (auto-annotate, restore) bypass OVE's edit tracking.
+    let replacedSinceSave = false;
     let hasMounted = false;
     const updateDocument = (document: SequenceDocument, clearHistory = false): void => {
       currentOptions = { ...currentOptions, document };
+      replacedSinceSave = hasMounted;
       // Panels are laid out once; later updates (save, restore, auto-annotate) keep the tabs
       // the user arranged, including open alignment results.
       const panelsShown = hasMounted ? undefined : buildPanelsShown(document);
@@ -296,6 +320,7 @@ export class TeselagenOveAdapter implements EditorEngine {
       });
     };
     updateDocument(options.document, true);
+    savedStateId = stateId();
 
     return {
       getDocument: () => {
@@ -304,6 +329,11 @@ export class TeselagenOveAdapter implements EditorEngine {
       },
       getSelection: () => normalizeSelection(instance.getState()),
       updateDocument,
+      isDirty: () => replacedSinceSave || stateId() !== savedStateId,
+      markSaved: () => {
+        replacedSinceSave = false;
+        savedStateId = stateId();
+      },
       addAlignment: (alignment) => {
         instance.addAlignment({
           id: alignment.id,

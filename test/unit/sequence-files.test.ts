@@ -3,7 +3,16 @@ import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { normalizeSequenceText, readSequenceFile, readSequenceFiles } from "../../src/main/services/file-service";
+import {
+  canSaveInPlace,
+  countAnnotations,
+  looksLikeProteinFasta,
+  normalizeSequenceText,
+  parseSequenceFile,
+  parserFileName,
+  readSequenceFile,
+  readSequenceFiles
+} from "../../src/main/services/file-service";
 
 const directories: string[] = [];
 async function writeFixture(name: string, contents: string | Buffer): Promise<string> {
@@ -106,6 +115,53 @@ describe("sequence file parsing", () => {
   it("reports why a file could not be parsed", async () => {
     await expect(readSequenceFile(await writeFixture("broken.dna", Buffer.from("not a snapgene file"))))
       .rejects.toThrow(/No sequence could be parsed from broken\.dna/);
+  });
+
+  it("opens binary files whatever the case or spelling of their extension", async () => {
+    const snapGene = await readSequenceFile(await writeFixture("PLASMID.DNA", snapGeneFile("ATGCATGCAAGGTTCC")));
+    expect(snapGene.sequence?.toUpperCase()).toBe("ATGCATGCAAGGTTCC");
+    for (const name of ["READ.AB1", "read.abi"]) {
+      const trace = await readSequenceFile(await writeFixture(name, ab1File("ACGTTGCAACGT")));
+      expect(trace.sequence?.toUpperCase()).toBe("ACGTTGCAACGT");
+      expect(trace.chromatogramData).toBeTruthy();
+    }
+    expect(parserFileName("My.Read.ABI")).toBe("My.Read.ab1");
+    expect(parserFileName("pUC19.GB")).toBe("pUC19.gb");
+  });
+
+  it("reads a protein FASTA as a protein instead of deleting its amino acids", async () => {
+    const protein = "MSKGEELFTGVVPILVELDGDVNGHKFSVSGEGEGDATYGKLTLKFICTT";
+    const { documents, warnings } = await parseSequenceFile(await writeFixture("gfp.fasta", `>gfp\n${protein}\n`));
+    expect(documents[0]?.isProtein).toBe(true);
+    expect(String(documents[0]?.proteinSequence).toUpperCase()).toBe(protein);
+    expect(warnings).toEqual([]);
+    expect(looksLikeProteinFasta(">leq\nACGTNRYKM\n")).toBe(false);
+  });
+
+  it("reports what the parser removed from a file that still opened", async () => {
+    const { documents, warnings } = await parseSequenceFile(await writeFixture("odd.fasta", ">odd\nACGT-ACGT**ACGT\n"));
+    expect(documents[0]?.sequence?.toUpperCase()).toBe("ACGTACGTACGT");
+    expect(warnings.join(" ")).toMatch(/Invalid character\(s\) detected and removed/);
+    expect((await parseSequenceFile(path.resolve("pA11990.gb"))).warnings).toEqual([]);
+  });
+
+  it("returns every record of a multi-sequence file", async () => {
+    const { documents } = await parseSequenceFile(await writeFixture("three.fasta", ">a\nACGTACGT\n>b\nTTGGCCAA\n>c\nGGGGCCCC\n"));
+    expect(documents.map(({ name }) => name)).toEqual(["a", "b", "c"]);
+  });
+
+  it("only saves in place to formats it can write", () => {
+    for (const name of ["a.gb", "a.GBK", "a.gp", "a.json", "a.fasta", "a.fa", "a.faa"]) expect(canSaveInPlace(name)).toBe(true);
+    for (const name of ["a.dna", "a.prot", "a.ab1", "a.gff3", "a.geneious", "a.txt", "a"]) expect(canSaveInPlace(name)).toBe(false);
+  });
+
+  it("counts annotations stored as arrays or as objects keyed by id", () => {
+    expect(countAnnotations({ features: [{ id: "a", start: 0, end: 1 }], parts: [] })).toBe(1);
+    expect(countAnnotations({
+      features: { a: { id: "a", start: 0, end: 1 }, b: { id: "b", start: 2, end: 3 } },
+      primers: { c: { id: "c", start: 0, end: 1 } }
+    } as never)).toBe(3);
+    expect(countAnnotations({ sequence: "ACGT" })).toBe(0);
   });
 
   it("normalises byte-order marks and line endings", () => {

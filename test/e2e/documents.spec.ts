@@ -1,0 +1,314 @@
+import { promises as fs } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { _electron as electron, expect, test, type ElectronApplication, type Page } from "@playwright/test";
+
+/**
+ * Each test opens its own copy of a document in a temporary folder, so saving never touches
+ * the repository's fixtures.
+ */
+interface Session {
+  application: ElectronApplication;
+  page: Page;
+  pageErrors: string[];
+  directory: string;
+}
+
+const sessions: Session[] = [];
+
+async function open(files: Record<string, string>, launchFile?: string): Promise<Session> {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "ove-e2e-"));
+  for (const [name, contents] of Object.entries(files)) await fs.writeFile(path.join(directory, name), contents);
+  const application = await electron.launch({
+    args: [
+      path.resolve("."),
+      ...(launchFile ? [path.join(directory, launchFile)] : []),
+      "--no-sandbox",
+      `--user-data-dir=${path.join(directory, "user-data")}`
+    ],
+    env: { ...process.env, NODE_ENV: "test" },
+    colorScheme: null
+  });
+  const page = await application.firstWindow();
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await page.locator(".veEditor").waitFor({ state: "visible" });
+  // Never the real browser, and never a blocking prompt unless a test asks for one.
+  await application.evaluate(({ shell, dialog }) => {
+    const state = globalThis as unknown as { opened: string[]; prompts: string[]; promptAnswer: number; saveDialogs: number };
+    state.opened = [];
+    state.prompts = [];
+    state.promptAnswer = 1;
+    state.saveDialogs = 0;
+    shell.openExternal = async (url: string) => { state.opened.push(url); };
+    dialog.showMessageBox = (async (...parameters: unknown[]) => {
+      state.prompts.push((parameters[parameters.length - 1] as { message: string }).message);
+      return { response: state.promptAnswer, checkboxChecked: false };
+    }) as typeof dialog.showMessageBox;
+  });
+  const session = { application, page, pageErrors, directory };
+  sessions.push(session);
+  return session;
+}
+
+test.afterEach(async () => {
+  for (const { application, directory } of sessions.splice(0)) {
+    await application.evaluate(() => {
+      (globalThis as unknown as { promptAnswer: number }).promptAnswer = 1;
+    }).catch(() => undefined);
+    await application.close().catch(() => undefined);
+    await fs.rm(directory, { recursive: true, force: true });
+  }
+});
+
+const mainState = <Key extends "opened" | "prompts" | "saveDialogs">(application: ElectronApplication, key: Key) =>
+  application.evaluate((_electron, name) => (globalThis as unknown as Record<string, unknown>)[name], key) as
+    Promise<Key extends "saveDialogs" ? number : string[]>;
+
+async function answerSaveDialog(application: ElectronApplication, filePath: string | null): Promise<void> {
+  await application.evaluate(({ dialog }, target) => {
+    dialog.showSaveDialog = (async () => {
+      (globalThis as unknown as { saveDialogs: number }).saveDialogs += 1;
+      return target ? { canceled: false, filePath: target } : { canceled: true, filePath: "" };
+    }) as typeof dialog.showSaveDialog;
+  }, filePath);
+}
+
+const windowCount = (application: ElectronApplication) =>
+  application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length);
+const closeWindow = (application: ElectronApplication) =>
+  application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.close());
+const save = (page: Page) => page.locator(".ve-tool-container-saveTool").getByRole("button").first().click();
+const toast = (page: Page, text: string | RegExp) => page.locator(".bp3-toast").filter({ hasText: text });
+
+async function chooseMenu(page: Page, menu: string, path_: RegExp[]): Promise<void> {
+  await page.locator(".veMenuBarContainer").getByRole("button", { name: menu }).click();
+  for (let index = 0; index < path_.length; index += 1) {
+    const item = page.locator(".bp3-menu-item").filter({ hasText: path_[index]! }).first();
+    if (index === path_.length - 1) {
+      await item.click();
+      return;
+    }
+    // Blueprint opens submenus on a hover delay, so retry until the next entry shows.
+    const next = page.locator(".bp3-menu-item").filter({ hasText: path_[index + 1]! }).first();
+    await expect(async () => {
+      await item.hover();
+      await expect(next).toBeVisible({ timeout: 1_000 });
+    }).toPass();
+  }
+}
+
+async function addFeature(page: Page, name: string, sequence: string): Promise<void> {
+  await chooseMenu(page, "Tools", [/^Auto Annotate/, /^Auto Annotate Features/]);
+  const panel = page.getByRole("region", { name: "Auto Annotate Features" });
+  await panel.getByLabel("Annotation list").fill(`name,description,sequence,type,isRegex,matchType\n${name},,${sequence},misc_feature,false,dna`);
+  await panel.getByRole("button", { name: "Find Matches" }).click();
+  await expect(panel).toContainText("Found 1 features.");
+  await panel.getByRole("button", { name: "Add 1 Features" }).click();
+  await expect(panel).toBeHidden();
+}
+
+const plasmid = async (): Promise<string> => fs.readFile(path.resolve("pA11990.gb"), "utf8");
+const basesOf = (genbank: string): string => genbank.slice(genbank.indexOf("ORIGIN") + 6).replace(/[^acgt]/gi, "");
+
+test("auto annotate adds the matches it found and Save writes them", async () => {
+  const genbank = await plasmid();
+  const { page, pageErrors, directory } = await open({ "work.gb": genbank }, "work.gb");
+  await addFeature(page, "OVE_E2E_FEATURE", basesOf(genbank).slice(200, 230));
+  await save(page);
+  await expect(toast(page, "Sequence saved")).toBeVisible();
+  expect(await fs.readFile(path.join(directory, "work.gb"), "utf8")).toContain("OVE_E2E_FEATURE");
+  expect(pageErrors).toEqual([]);
+});
+
+test("closes an unchanged window without asking", async () => {
+  const { application, page } = await open({ "work.gb": await plasmid() }, "work.gb");
+  // Long enough for the editor to report its state; a prompt here would be answered "Cancel".
+  await page.waitForTimeout(1_000);
+  await application.evaluate(() => { (globalThis as unknown as { promptAnswer: number }).promptAnswer = 2; });
+  await closeWindow(application);
+  await expect.poll(() => page.isClosed()).toBe(true);
+});
+
+test("asks before closing a window with unsaved changes", async () => {
+  const genbank = await plasmid();
+  const { application, page, directory } = await open({ "work.gb": genbank }, "work.gb");
+  await addFeature(page, "UNSAVED", basesOf(genbank).slice(300, 330));
+  await page.waitForTimeout(800);
+
+  // "Cancel" keeps the window and the changes.
+  await application.evaluate(() => { (globalThis as unknown as { promptAnswer: number }).promptAnswer = 2; });
+  await closeWindow(application);
+  await expect.poll(() => mainState(application, "prompts")).toHaveLength(1);
+  expect((await mainState(application, "prompts"))[0]).toMatch(/save the changes/i);
+  expect(await windowCount(application)).toBe(1);
+  expect(await fs.readFile(path.join(directory, "work.gb"), "utf8")).not.toContain("UNSAVED");
+
+  // "Save" writes the file, then closes.
+  await application.evaluate(() => { (globalThis as unknown as { promptAnswer: number }).promptAnswer = 0; });
+  await closeWindow(application);
+  await expect.poll(() => page.isClosed()).toBe(true);
+  expect(await fs.readFile(path.join(directory, "work.gb"), "utf8")).toContain("UNSAVED");
+});
+
+test("saving from the close prompt asks where to put a document that has no file", async () => {
+  const { application, page, directory } = await open({ "other.fasta": ">other\nATGGCTAGCAAAGGAGAAGAACTTTTCACTGGAGTTGTCC\n" });
+  const chooser = page.waitForEvent("filechooser");
+  await page.locator(".ve-tool-container-importTool").getByRole("button").first().click();
+  await (await chooser).setFiles(path.join(directory, "other.fasta"));
+  await expect(page.locator(".veStatusBar")).toContainText("40 bps");
+  await page.waitForTimeout(800);
+
+  const target = path.join(directory, "from-prompt.gb");
+  await answerSaveDialog(application, target);
+  await application.evaluate(() => { (globalThis as unknown as { promptAnswer: number }).promptAnswer = 0; });
+  await closeWindow(application);
+  await expect.poll(() => page.isClosed()).toBe(true);
+  expect(await mainState(application, "saveDialogs").catch(() => 1)).toBe(1);
+  expect(basesOf(await fs.readFile(target, "utf8")).toLowerCase()).toBe("atggctagcaaaggagaagaacttttcactggagttgtcc");
+});
+
+test("opens formats it cannot write as a copy and never overwrites them", async () => {
+  const gff = "##gff-version 3\nchr1\t.\tgene\t1\t30\t.\t+\t.\tID=gene1;Name=testgene\n##FASTA\n>chr1\nATGGCTAGCAAAGGAGAAGAACTTTTCACTGGAGTTGTCCCAATTCTTGTTGAATTAGAT\n";
+  const { application, page, directory } = await open({ "regions.gff3": gff }, "regions.gff3");
+  await expect(toast(page, "opened as a copy")).toBeVisible();
+
+  const target = path.join(directory, "regions.gb");
+  await answerSaveDialog(application, target);
+  await save(page);
+  await expect(toast(page, "Sequence saved")).toBeVisible();
+  expect(await mainState(application, "saveDialogs")).toBe(1);
+  expect(await fs.readFile(path.join(directory, "regions.gff3"), "utf8")).toBe(gff);
+  expect(await fs.readFile(target, "utf8")).toMatch(/^LOCUS/);
+
+  // From here on the window belongs to the new GenBank file and saves straight to it.
+  await save(page);
+  await expect.poll(() => mainState(application, "saveDialogs")).toBe(1);
+});
+
+test("keeps the other records of a multi-sequence file", async () => {
+  const fasta = ">first\nATGGCTAGCAAAGGAGAAGAACTTTTCACTGGAGTTGTCC\n>second\nTTGGCCAATTGGCCAATTGGCCAATTGGCCAA\n>third\nGGGGCCCCGGGGCCCCGGGGCCCC\n";
+  const { application, page, directory } = await open({ "three.fasta": fasta }, "three.fasta");
+  await expect(toast(page, "contains 3 sequences")).toBeVisible();
+
+  await answerSaveDialog(application, null);
+  await save(page);
+  await expect.poll(() => mainState(application, "saveDialogs")).toBe(1);
+  expect(await fs.readFile(path.join(directory, "three.fasta"), "utf8")).toBe(fasta);
+
+  // A cancelled save leaves the document unsaved, so Save stays available.
+  await save(page);
+  await expect.poll(() => mainState(application, "saveDialogs")).toBe(2);
+});
+
+test("Import does not let Save overwrite the file the window was opened from", async () => {
+  const genbank = await plasmid();
+  const { application, page, directory } = await open(
+    { "original.gb": genbank, "other.fasta": ">other\nACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT\n" },
+    "original.gb"
+  );
+  const chooser = page.waitForEvent("filechooser");
+  await page.locator(".ve-tool-container-importTool").getByRole("button").first().click();
+  await (await chooser).setFiles(path.join(directory, "other.fasta"));
+  await expect(page.locator(".veStatusBar")).toContainText("40 bps");
+  await expect(page).toHaveTitle(/other$/);
+  await expect(toast(page, "Save will ask for a new file")).toBeVisible();
+
+  await answerSaveDialog(application, null);
+  await save(page);
+  await expect.poll(() => mainState(application, "saveDialogs")).toBe(1);
+  expect(await fs.readFile(path.join(directory, "original.gb"), "utf8")).toBe(genbank);
+});
+
+test("reports a save that failed", async () => {
+  test.skip(process.platform === "win32", "Folder permissions are not enforced this way on Windows.");
+  const { page, directory } = await open({ "work.gb": await plasmid() }, "work.gb");
+  const locked = path.join(directory, "locked");
+  await fs.mkdir(locked);
+  await fs.rename(path.join(directory, "work.gb"), path.join(locked, "work.gb"));
+  const { application } = sessions[sessions.length - 1]!;
+  await answerSaveDialog(application, path.join(locked, "work.gb"));
+  await fs.chmod(locked, 0o555);
+  try {
+    await chooseMenu(page, "File", [/^Save As/]);
+    await expect(toast(page, /could not be saved: EACCES/)).toBeVisible();
+    await expect(toast(page, "Sequence saved")).toHaveCount(0);
+  } finally {
+    await fs.chmod(locked, 0o755);
+  }
+});
+
+test("sends help links to the system browser", async () => {
+  const { application, page, pageErrors } = await open({});
+  await chooseMenu(page, "Help", [/OVE Version/]);
+  await expect.poll(() => mainState(application, "opened"))
+    .toEqual(["https://github.com/TeselaGen/openVectorEditor/commits/master"]);
+  expect(await windowCount(application)).toBe(1);
+  expect(pageErrors).toEqual([]);
+});
+
+test("explains an alignment that cannot run instead of dumping validation output", async () => {
+  const { application, page } = await open({});
+  await application.evaluate(({ dialog }, filePath) => {
+    dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [filePath] })) as typeof dialog.showOpenDialog;
+  }, path.resolve("pA11990.gb"));
+  await page.locator(".ve-tool-container-alignmentTool").getByRole("button").first().click();
+  const panel = page.getByRole("region", { name: "Alignment" });
+  await panel.getByRole("button", { name: "Add Files…" }).click();
+  await expect(panel).toContainText("Added 1 sequence(s).");
+  await panel.getByRole("button", { name: "Create Alignment" }).click();
+  await expect(panel.locator(".toolStatus")).toHaveText("The current document has no sequence to align the others to.");
+});
+
+test("file dialogs start in the folder that was used last", async () => {
+  const { application, page, directory } = await open({ "read.fasta": ">read\nACGTACGTACGTACGTACGTACGTACGTACGT\n" });
+  const folder = await fs.realpath(directory);
+  await application.evaluate(({ dialog }, filePath) => {
+    const state = globalThis as unknown as { startedIn: Array<string | null> };
+    state.startedIn = [];
+    dialog.showOpenDialog = (async (...parameters: unknown[]) => {
+      state.startedIn.push((parameters[parameters.length - 1] as { defaultPath?: string }).defaultPath ?? null);
+      return { canceled: false, filePaths: [filePath] };
+    }) as typeof dialog.showOpenDialog;
+    dialog.showSaveDialog = (async (...parameters: unknown[]) => {
+      state.startedIn.push((parameters[parameters.length - 1] as { defaultPath?: string }).defaultPath ?? null);
+      return { canceled: true, filePath: "" };
+    }) as typeof dialog.showSaveDialog;
+  }, path.join(folder, "read.fasta"));
+  const startedIn = () => application.evaluate(() => (globalThis as unknown as { startedIn: Array<string | null> }).startedIn);
+
+  const addFiles = async () => {
+    await page.locator(".ve-tool-container-alignmentTool").getByRole("button").first().click();
+    const panel = page.getByRole("region", { name: "Alignment" });
+    await panel.getByRole("button", { name: "Add Files…" }).click();
+    await expect(panel).toContainText("Added 1 sequence(s).");
+    await panel.getByRole("button", { name: "Close Alignment" }).click();
+  };
+  await addFiles();
+  await addFiles();
+  // A new document is offered the same folder instead of Downloads.
+  await save(page);
+  await expect.poll(startedIn).toEqual([null, folder, path.join(folder, "Untitled Sequence.gb")]);
+
+  // Kept for the next launch.
+  const stored = JSON.parse(await fs.readFile(path.join(directory, "user-data", "recent-directory.json"), "utf8"));
+  expect(stored.directory).toBe(folder);
+});
+
+test("opens a blank window when the launch file cannot be read", async () => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "ove-e2e-"));
+  await fs.writeFile(path.join(directory, "broken.gb"), "this is not a sequence file\n");
+  const application = await electron.launch({
+    args: [path.resolve("."), path.join(directory, "broken.gb"), "--no-sandbox", `--user-data-dir=${path.join(directory, "user-data")}`],
+    env: { ...process.env, NODE_ENV: "test" },
+    colorScheme: null
+  });
+  try {
+    const page = await application.firstWindow();
+    await page.locator(".veEditor").waitFor({ state: "visible" });
+    await expect(page).toHaveTitle(/Untitled Sequence$/);
+  } finally {
+    await application.close().catch(() => undefined);
+    await fs.rm(directory, { recursive: true, force: true });
+  }
+});

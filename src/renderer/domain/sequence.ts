@@ -1,5 +1,5 @@
 import type { AlignmentSequence, SequenceDocument, SequenceSelection } from "@ove/contracts";
-import { getRangeSequence, normalizeDnaSequence } from "@ove/editor-engine/sequence";
+import { getRangeSequence } from "@ove/editor-engine/sequence";
 
 export function selectionToDisplayRange(selection: SequenceSelection): { start: number; end: number } {
   return { start: selection.start + 1, end: selection.end + 1 };
@@ -22,8 +22,19 @@ export function selectedSequence(
   );
 }
 
+/**
+ * The residues to align, with their own letters. Ambiguity codes (R, Y, ...), U and amino
+ * acids are kept: every aligner accepts them, and turning them into N loses the sequence.
+ */
+export function alignmentResidues(document: SequenceDocument): string {
+  const residues = document.isProtein === true
+    ? document.proteinSequence ?? document.sequence
+    : document.sequence ?? document.proteinSequence;
+  return (residues ?? "").replace(/[^a-z]/gi, "").toUpperCase();
+}
+
 export function documentToAlignmentSequence(document: SequenceDocument, fallbackName: string): AlignmentSequence {
-  const sequence = normalizeDnaSequence(document.sequence ?? document.proteinSequence);
+  const sequence = alignmentResidues(document);
   return {
     id: document.id ?? crypto.randomUUID(),
     name: document.name || fallbackName,

@@ -44,7 +44,10 @@ export interface SequenceSelection {
 
 export interface LaunchContext {
   document: SequenceDocument;
+  /** Absent for new documents and for files that are only opened as a copy. */
   filePath?: string;
+  /** Things the user should know about how the file was opened; delivered once. */
+  notices?: string[];
 }
 
 export interface SaveDocumentRequest {
@@ -56,6 +59,8 @@ export interface SaveDocumentResult {
   canceled: boolean;
   filePath?: string;
   documentName?: string;
+  /** Set when the file was written but the format could not hold everything. */
+  warning?: string;
 }
 
 export interface NumericRangePreference {
@@ -116,6 +121,8 @@ export interface AlignmentSequence {
 export interface AlignmentFile {
   filePath: string;
   document: SequenceDocument;
+  /** Parser notes for this file, attached to its first sequence. */
+  warnings?: string[];
 }
 
 export const ALIGNMENT_METHODS = ["biomsa", "mafft", "muscle", "clustalo"] as const;
@@ -135,6 +142,11 @@ export interface AlignmentRequest {
   sequences: AlignmentSequence[];
   mode: "multiple" | "pairwise" | "reference";
   autoTrim: boolean;
+  /**
+   * Reverse-complement sequences that match the first one better on the opposite strand
+   * (reverse sequencing reads). Defaults to true.
+   */
+  autoOrient?: boolean;
   /** Defaults to the built-in BioMSA aligner. */
   method?: AlignmentMethod;
   options?: AlignmentOptions;
@@ -180,7 +192,7 @@ export interface AppPreferences {
   axisFontScalePercent: 33 | 50 | 75 | 100 | 125 | 150 | 200;
 }
 
-export type NativeCommand = "new-file" | "open-file" | "primer-design";
+export type NativeCommand = "new-file" | "open-file" | "primer-design" | "save";
 
 export type UpdateStatus =
   | { state: "checking" }
@@ -206,6 +218,10 @@ export interface DesktopApi {
   getPreferences(): Promise<AppPreferences>;
   setPreferences(preferences: Partial<AppPreferences>): Promise<AppPreferences>;
   restartForUpdate(): Promise<void>;
+  /** Tells the main process whether this window holds changes that are not on disk. */
+  setDocumentEdited(edited: boolean): Promise<void>;
+  /** The editor now shows another sequence (Import): Save must not overwrite the opened file. */
+  detachFile(): Promise<void>;
   onNativeCommand(listener: (command: NativeCommand) => void): () => void;
   onUpdateStatus(listener: (status: UpdateStatus) => void): () => void;
   onPreferencesChanged(listener: (preferences: AppPreferences) => void): () => void;
@@ -235,8 +251,9 @@ export const saveDocumentRequestSchema = z.object({
 });
 
 export const primerDesignRequestSchema = z.object({
-  sequence: z.string().min(20).max(2_000_000),
-  sequenceId: z.string().min(1).max(256),
+  // Both values are written into Primer3's line-based "TAG=value" input.
+  sequence: z.string().min(20).max(2_000_000).regex(/^[ACGTN]+$/i, "Template may only contain A, C, G, T and N"),
+  sequenceId: z.string().min(1).max(256).regex(/^[^\r\n]+$/, "Sequence id must be a single line"),
   task: z.enum(["both", "forward", "reverse"]),
   size: numericRangeSchema,
   tm: numericRangeSchema,
@@ -263,6 +280,7 @@ export const alignmentRequestSchema = z.object({
     .max(100),
   mode: z.enum(["multiple", "pairwise", "reference"]),
   autoTrim: z.boolean(),
+  autoOrient: z.boolean().optional(),
   method: z.enum(ALIGNMENT_METHODS).optional(),
   options: z
     .object({
@@ -285,3 +303,15 @@ export const preferencesPatchSchema = z.object({
     z.literal(200)
   ]).optional()
 });
+
+/**
+ * Validates an IPC payload and fails with one readable sentence. A raw ZodError serialises to
+ * a JSON dump of every issue, which is what the renderer would otherwise show the user.
+ */
+export function parseIpcRequest<Schema extends z.ZodTypeAny>(schema: Schema, input: unknown): z.infer<Schema> {
+  const result = schema.safeParse(input);
+  if (result.success) return result.data;
+  const issue = result.error.issues[0];
+  const where = issue?.path.length ? `${issue.path.join(".")}: ` : "";
+  throw new Error(`Invalid request (${where}${issue?.message ?? "unknown problem"}).`);
+}

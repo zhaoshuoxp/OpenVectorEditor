@@ -16,7 +16,10 @@ test.beforeAll(async () => {
       "--no-sandbox",
       `--user-data-dir=${path.resolve("test-results/e2e-user-data")}`
     ],
-    env: { ...process.env, NODE_ENV: "test" }
+    env: { ...process.env, NODE_ENV: "test" },
+    // Playwright forces prefers-color-scheme: light by default, which hid the OS theme from
+    // the "follows the system setting" test on machines running in dark mode.
+    colorScheme: null
   });
   page = await application.firstWindow();
   await page.locator(".veEditor").waitFor({ state: "visible" });

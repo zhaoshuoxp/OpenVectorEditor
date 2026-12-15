@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { DocumentRevision } from "@ove/contracts";
+import { describeError } from "../errors";
 import { PanelHeader } from "./PrimerDesignPanel";
 
 interface VersionHistoryPanelProps {
@@ -20,7 +21,7 @@ export function VersionHistoryPanel({ close, list, restore }: VersionHistoryPane
         if (active) setRevisions(items);
       })
       .catch((reason: unknown) => {
-        if (active) setError(reason instanceof Error ? reason.message : "Unable to load version history.");
+        if (active) setError(describeError(reason, "Unable to load version history."));
       })
       .finally(() => {
         if (active) setLoading(false);

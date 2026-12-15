@@ -8,6 +8,7 @@ import type {
   AlignmentSequence
 } from "@ove/contracts";
 import type { ExternalAligners } from "./external-aligners";
+import { orientToReference } from "./orientation";
 
 const alignmentTimeoutMilliseconds = 60_000;
 
@@ -32,9 +33,13 @@ export class AlignmentService {
   }
 
   public async align(request: AlignmentRequest): Promise<AlignmentResult> {
-    const sequences = request.sequences.map((sequence) =>
+    const trimmed = request.sequences.map((sequence) =>
       request.autoTrim ? trimChromatogramSequence(sequence) : sequence
     );
+    // Every later sequence is aligned to the first, so that is the strand they are turned to.
+    const sequences = request.autoOrient === false
+      ? trimmed
+      : trimmed.map((sequence, index) => (index === 0 ? sequence : orientToReference(trimmed[0]!.sequence, sequence)));
     const groups =
       request.mode === "multiple"
         ? [sequences.map(({ sequence }) => sequence)]

@@ -45,7 +45,7 @@ export function AutoAnnotatePanel({ kind, document, close, apply }: AutoAnnotate
 
   const addMatches = (): void => {
     if (!matches.length) return;
-    apply({ ...document, [kind]: [...(document[kind] ?? []), ...matches] });
+    apply({ ...document, [kind]: [...existingAnnotations(document[kind]), ...matches] });
     close();
   };
 
@@ -98,6 +98,16 @@ export function AutoAnnotatePanel({ kind, document, close, apply }: AutoAnnotate
   );
 }
 
+/**
+ * The editor keeps features, parts and primers as an object keyed by id, while parsed files
+ * hold arrays. Spreading the object form into an array throws, which broke "Add".
+ */
+export function existingAnnotations(annotations: unknown): SequenceAnnotation[] {
+  if (Array.isArray(annotations)) return annotations as SequenceAnnotation[];
+  if (annotations && typeof annotations === "object") return Object.values(annotations) as SequenceAnnotation[];
+  return [];
+}
+
 export function parseCsvTemplates(source: string): AnnotationTemplate[] {
   const rows = parseCsv(source).filter((row) => row.some((cell) => cell.trim()));
   const header = rows.shift()?.map((cell) => cell.trim().toLowerCase());
@@ -143,6 +153,8 @@ export function findTemplateMatches(
   const forward = collectDnaMatches(sequence, expression, document.circular !== false, true, template);
   if (template.isRegex) return forward;
   const reverseExpression = iupacToRegularExpression(reverseComplement(template.sequence));
+  // A palindrome (GAATTC) is the same site on both strands; report it once.
+  if (reverseExpression === expression) return forward;
   return [...forward, ...collectDnaMatches(sequence, reverseExpression, document.circular !== false, false, template)]
     .filter((match, index, all) => all.findIndex((candidate) =>
       candidate.start === match.start && candidate.end === match.end && candidate.forward === match.forward

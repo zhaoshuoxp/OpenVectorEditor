@@ -3,7 +3,9 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import type { SequenceDocument } from "@ove/contracts";
 
-const fastaExtensions = new Set([".fa", ".fas", ".fasta", ".fna", ".ffn"]);
+const fastaExtensions = new Set([".fa", ".fas", ".fasta", ".fna", ".ffn", ".faa"]);
+/** Formats formatSequenceDocument() writes; every other file is opened as a copy (see canSaveInPlace). */
+const writableExtensions = new Set([".gb", ".gbk", ".gp", ".json", ".bed", ...fastaExtensions]);
 
 async function parserModule() {
   return import("@teselagen/bio-parsers");
@@ -20,6 +22,35 @@ export async function canonicalPath(filePath: string): Promise<string> {
 
 /** Formats bio-parsers reads as raw bytes rather than text. */
 const binaryExtensions = new Set([".dna", ".prot", ".ab1", ".geneious"]);
+/** Other spellings of an extension bio-parsers knows under a single name. */
+const extensionAliases: Record<string, string> = { ".abi": ".ab1" };
+
+/**
+ * The file name as bio-parsers should see it. It picks a parser by matching the extension
+ * case-sensitively and only knows ".ab1", so "READ.AB1", "Plasmid.DNA" and "read.abi" were
+ * sent to the text parsers and failed to open.
+ */
+export function parserFileName(fileName: string): string {
+  const extension = path.extname(fileName);
+  const lower = extension.toLowerCase();
+  return `${fileName.slice(0, fileName.length - extension.length)}${extensionAliases[lower] ?? lower}`;
+}
+
+/**
+ * True when FASTA text holds amino acids: E, F, I, L, P, Q, J, O and Z are not nucleotide
+ * codes. Parsed as DNA, bio-parsers silently deletes those letters and keeps the rest.
+ */
+export function looksLikeProteinFasta(text: string): boolean {
+  return text.split("\n").some((line) => !line.startsWith(">") && !line.startsWith(";") && /[EFILPQJOZ]/i.test(line));
+}
+
+/**
+ * Whether Save may write straight back to this file. SnapGene, AB1, GFF and other formats can
+ * only be read, so writing GenBank text over them would destroy the original.
+ */
+export function canSaveInPlace(filePath: string): boolean {
+  return writableExtensions.has(path.extname(filePath).toLowerCase());
+}
 
 /**
  * Text as bio-parsers expects it: without a byte-order mark and with "\n" line endings.
@@ -54,39 +85,54 @@ function parseJsonDocuments(data: Buffer): SequenceDocument[] | null {
   }
 }
 
-async function parseSequenceDocuments(filePath: string): Promise<SequenceDocument[]> {
+export interface ParsedSequenceFile {
+  documents: SequenceDocument[];
+  /** Parser notes about a file that still opened, such as characters it removed. */
+  warnings: string[];
+}
+
+export async function parseSequenceFile(filePath: string): Promise<ParsedSequenceFile> {
   const resolvedPath = await canonicalPath(filePath);
   const data = await fs.readFile(resolvedPath);
   const fileName = path.basename(resolvedPath);
-  const extension = path.extname(fileName).toLowerCase();
+  const parserName = parserFileName(fileName);
+  const extension = path.extname(parserName);
 
   if (extension === ".json") {
     const documents = parseJsonDocuments(data);
-    if (documents) return documents;
+    if (documents) return { documents, warnings: [] };
   }
 
   const { anyToJson } = await parserModule();
-  const input = binaryExtensions.has(extension)
-    ? binaryParserInput(data)
-    : normalizeSequenceText(data.toString("utf8"));
-  const results = await anyToJson(input, { fileName });
-  const documents = results
-    .filter((result) => result.success !== false)
-    .map((result) => result.parsedSequence)
-    .filter((document): document is SequenceDocument => Boolean(document));
-  if (!documents.length) {
+  const binary = binaryExtensions.has(extension);
+  const text = binary ? "" : normalizeSequenceText(data.toString("utf8"));
+  const isProtein = !binary && fastaExtensions.has(extension) && looksLikeProteinFasta(text);
+  const results = await anyToJson(binary ? binaryParserInput(data) : text, {
+    fileName: parserName,
+    ...(isProtein ? { isProtein: true } : {})
+  });
+  const parsed = results.filter((result) => result.success !== false && result.parsedSequence);
+  if (!parsed.length) {
     const reason = results.flatMap((result) => result.messages ?? []).find(Boolean);
     throw new Error(`No sequence could be parsed from ${fileName}${reason ? `: ${reason}` : "."}`);
   }
-  return documents;
+  return {
+    documents: parsed.map((result) => result.parsedSequence!),
+    warnings: [...new Set(parsed.flatMap((result) => result.messages ?? []).filter(isWarning))]
+  };
+}
+
+/** bio-parsers also reports routine notes; only the ones that changed the data are shown. */
+function isWarning(message: unknown): message is string {
+  return typeof message === "string" && /invalid|removed|unable|error|warning|truncat|ignor/i.test(message);
 }
 
 export async function readSequenceFile(filePath: string): Promise<SequenceDocument> {
-  return (await parseSequenceDocuments(filePath))[0]!;
+  return (await parseSequenceFile(filePath)).documents[0]!;
 }
 
 export async function readSequenceFiles(filePath: string): Promise<SequenceDocument[]> {
-  return parseSequenceDocuments(filePath);
+  return (await parseSequenceFile(filePath)).documents;
 }
 
 export async function formatSequenceDocument(
@@ -119,17 +165,31 @@ export async function atomicWriteSequenceDocument(
     `.${path.basename(resolvedPath)}.${randomUUID()}.tmp`
   );
 
-  await fs.writeFile(temporaryPath, contents, "utf8");
   try {
-    await fs.rename(temporaryPath, resolvedPath);
-  } catch (error) {
-    // Some Windows filesystems do not replace an existing target with rename.
-    await fs.writeFile(resolvedPath, contents, "utf8");
-    await fs.rm(temporaryPath, { force: true });
-    if (!(error instanceof Error)) {
-      throw error;
+    await fs.writeFile(temporaryPath, contents, "utf8");
+    try {
+      await fs.rename(temporaryPath, resolvedPath);
+    } catch {
+      // Some Windows filesystems do not replace an existing target with rename.
+      await fs.writeFile(resolvedPath, contents, "utf8");
     }
+  } finally {
+    // Gone after a successful rename; otherwise never left behind next to the user's file.
+    await fs.rm(temporaryPath, { force: true }).catch(() => undefined);
   }
+}
+
+/** Features, parts and primers a sequence-only format (FASTA) cannot store. */
+export function countAnnotations(document: SequenceDocument): number {
+  return (["features", "parts", "primers"] as const).reduce((total, kind) => {
+    const annotations: unknown = document[kind];
+    if (Array.isArray(annotations)) return total + annotations.length;
+    return annotations && typeof annotations === "object" ? total + Object.keys(annotations).length : total;
+  }, 0);
+}
+
+export function isSequenceOnlyFormat(filePath: string): boolean {
+  return fastaExtensions.has(path.extname(filePath).toLowerCase());
 }
 
 export function documentNameFromPath(filePath: string): string {
@@ -152,7 +212,11 @@ export const openFileFilters = [
       "fna",
       "ffn",
       "gff",
-      "gff3"
+      "gff3",
+      "faa",
+      "prot",
+      "ab1",
+      "abi"
     ]
   }
 ];

@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased
+
+- File dialogs remember the folder you used last: File > Open, Save and Save As for a new document, Add Files in the Alignment panel and the Export commands all start there, also after restarting the app.
+- Closing a window, quitting, reloading or installing an update now asks whether to save a sequence with unsaved changes (Save, Don't Save, Cancel) instead of discarding it. On macOS the window's close button shows the unsaved dot.
+- Fixed Auto Annotate: "Add" failed with "is not iterable" and added nothing. A palindromic sequence such as GAATTC is annotated once instead of once per strand.
+- Save no longer overwrites a file with a format it cannot write. SnapGene (`.dna`, `.prot`), GFF, ABI traces and other read-only formats open as a copy, and Save asks for a new GenBank file next to the original; previously the original was replaced with GenBank text under its old extension.
+- A file with several sequences (multi-record FASTA or GenBank) opens its first sequence as a copy and says so, so Save can no longer replace the whole file with that one record.
+- Importing a file into a window (File > Import or the Import button) detaches the window from the file it was opened from. Save then asks for a new file instead of overwriting the original with the imported sequence, and the window title follows the import.
+- A save that fails (read-only folder, full disk) now shows the reason instead of failing silently, and the document stays marked as unsaved. Saving annotated sequences as FASTA warns that the annotations are not stored.
+- Messages from the file parser are shown when a file opens, for example when characters were removed from a sequence. Protein FASTA files (including `.faa`) open as proteins instead of being read as damaged DNA.
+- Files with upper-case extensions (`.DNA`, `.AB1`, `.GB`) and `.abi` traces open correctly, and File > Open lists `.ab1`, `.abi`, `.prot` and `.faa`.
+- Alignments reverse-complement reads sequenced from the opposite strand before aligning (new checkbox in the Alignment panel, on by default); such reads used to produce a meaningless alignment. Chromatogram traces are flipped with their read.
+- Alignments keep IUPAC ambiguity codes, U and amino acids instead of turning every character other than A, C, G and T into N, so protein sequences added through Add Files can be aligned.
+- The app starts when its installation path contains `%`, `[`, `]` or `~`; it used to stop with "IPC request came from an untrusted renderer URL".
+- Links in the Help menu open in the system browser. Help > OVE Version no longer fails with "Cannot read properties of null".
+- If a file given at launch cannot be opened, the error is shown together with a blank window instead of leaving the app running without any window.
+- Opening a file by relative path while the app is already running resolves it against the folder the command was run in.
+- Alignment, primer design and version history errors are shown as a sentence instead of raw validation output, and aligning from an empty document explains what is missing.
+- New windows are offset from the current one instead of covering it exactly, cancelling Save As no longer marks the document as saved, and temporary files are removed when a save fails.
+
 ## 2.3.0
 
 - Alignments can now use MAFFT 7.526, MUSCLE 5.3 or Clustal Omega 1.2.4 besides the built-in BioMSA. The Alignment panel gains a Method choice, MAFFT strategies (auto, FFT-NS-2, FFT-NS-i, L-INS-i, G-INS-i, E-INS-i) and Clustal Omega refinement iterations; the alignment tab names the method used. The aligners run locally and are fetched from checksum-pinned upstream releases while packaging, so they are not stored in the repository. Clustal Omega, and MUSCLE on macOS and Windows, are compiled from source because no self-contained binaries exist.

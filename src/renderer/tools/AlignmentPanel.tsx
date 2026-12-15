@@ -10,6 +10,7 @@ import type {
   SequenceDocument
 } from "@ove/contracts";
 import { documentToAlignmentSequence } from "../domain/sequence";
+import { describeError } from "../errors";
 import { PanelHeader } from "./PrimerDesignPanel";
 
 interface AlignmentPanelProps {
@@ -51,6 +52,7 @@ export function AlignmentPanel({ document, close, chooseFiles, listMethods, alig
   ]);
   const [mode, setMode] = useState<AlignmentRequest["mode"]>("multiple");
   const [autoTrim, setAutoTrim] = useState(true);
+  const [autoOrient, setAutoOrient] = useState(true);
   const [methods, setMethods] = useState<AlignmentMethodInfo[]>([BUILT_IN_METHOD]);
   const [method, setMethod] = useState<AlignmentMethod>("biomsa");
   const [mafftStrategy, setMafftStrategy] = useState<MafftStrategy>("auto");
@@ -82,12 +84,16 @@ export function AlignmentPanel({ document, close, chooseFiles, listMethods, alig
         )
         .filter(({ sequence }) => sequence.length > 0);
       setSequences((current) => [...current, ...added]);
+      const warnings = files.flatMap((file) => file.warnings ?? []);
       if (added.length) {
-        setStatus(`Added ${added.length} sequence(s).`);
-        setIsError(false);
+        setStatus([`Added ${added.length} sequence(s).`, ...warnings].join(" "));
+        setIsError(warnings.length > 0);
+      } else if (files.length) {
+        setStatus("The selected files do not contain any sequence.");
+        setIsError(true);
       }
     } catch (error) {
-      setStatus(error instanceof Error ? error.message : "Unable to add sequence files.");
+      setStatus(describeError(error, "Unable to add sequence files."));
       setIsError(true);
     }
   };
@@ -98,15 +104,25 @@ export function AlignmentPanel({ document, close, chooseFiles, listMethods, alig
       setIsError(true);
       return;
     }
+    if (!sequences[0]!.sequence) {
+      setStatus("The current document has no sequence to align the others to.");
+      setIsError(true);
+      return;
+    }
     setBusy(true);
     const methodInfo = methods.find((item) => item.method === method) ?? BUILT_IN_METHOD;
     setStatus(`Running ${methodInfo.label} locally…`);
     setIsError(false);
     try {
       const result = await align({
-        sequences,
+        // A cleared name box falls back to a number instead of failing the request.
+        sequences: sequences.map((sequence, index) => ({
+          ...sequence,
+          name: sequence.name.trim() || `Sequence ${index + 1}`
+        })),
         mode,
         autoTrim,
+        autoOrient,
         method,
         options: method === "mafft"
           ? { mafftStrategy }
@@ -118,7 +134,7 @@ export function AlignmentPanel({ document, close, chooseFiles, listMethods, alig
       setStatus(`Alignment complete: ${sequences.length} sequences.`);
       close();
     } catch (error) {
-      setStatus(error instanceof Error ? error.message : "Alignment failed.");
+      setStatus(describeError(error, "Alignment failed."));
       setIsError(true);
     } finally {
       setBusy(false);
@@ -212,6 +228,7 @@ export function AlignmentPanel({ document, close, chooseFiles, listMethods, alig
             <label><input type="radio" checked={mode === "pairwise"} onChange={() => setMode("pairwise")} /> Pairwise to current vector</label>
             <label><input type="radio" checked={mode === "reference"} onChange={() => setMode("reference")} /> Align to reference</label>
             <label><input type="checkbox" checked={autoTrim} onChange={(event) => setAutoTrim(event.target.checked)} /> Quality trim chromatograms</label>
+            <label><input type="checkbox" checked={autoOrient} onChange={(event) => setAutoOrient(event.target.checked)} /> Reverse-complement reads from the opposite strand</label>
           </div>
         </section>
 

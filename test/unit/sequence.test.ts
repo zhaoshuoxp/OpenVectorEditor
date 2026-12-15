@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { getRangeSequence, normalizeDnaSequence } from "@ove/editor-engine/sequence";
 import {
+  alignmentResidues,
+  documentToAlignmentSequence,
   displayRangeToInternal,
   selectedSequence,
   selectionToDisplayRange
@@ -14,6 +16,16 @@ describe("sequence boundary conversions", () => {
 
   it("normalizes invalid DNA symbols without changing length", () => {
     expect(normalizeDnaSequence("ac gt-RYu")).toBe("ACGTNNN");
+  });
+
+  it("keeps ambiguity codes, U and amino acids when preparing an alignment", () => {
+    expect(alignmentResidues({ sequence: "atg ryk-msw" })).toBe("ATGRYKMSW");
+    expect(alignmentResidues({ sequence: "AUGGCU" })).toBe("AUGGCU");
+    expect(alignmentResidues({ isProtein: true, sequence: "atgaarctn", proteinSequence: "mkl*" })).toBe("MKL");
+    expect(documentToAlignmentSequence({ name: "read", sequence: "acgtn" }, "fallback")).toMatchObject({
+      name: "read",
+      sequence: "ACGTN"
+    });
   });
 
   it("extracts inclusive linear ranges", () => {

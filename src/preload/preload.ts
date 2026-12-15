@@ -23,6 +23,8 @@ const desktopApi: DesktopApi = {
   getPreferences: () => ipcRenderer.invoke(IPC_CHANNELS.getPreferences),
   setPreferences: (preferences) => ipcRenderer.invoke(IPC_CHANNELS.setPreferences, preferences),
   restartForUpdate: () => ipcRenderer.invoke(IPC_CHANNELS.restartForUpdate),
+  setDocumentEdited: (edited) => ipcRenderer.invoke(IPC_CHANNELS.setDocumentEdited, edited),
+  detachFile: () => ipcRenderer.invoke(IPC_CHANNELS.detachFile),
   onNativeCommand: (listener) => {
     const wrapped = (_event: Electron.IpcRendererEvent, command: NativeCommand): void => listener(command);
     ipcRenderer.on(IPC_CHANNELS.nativeCommand, wrapped);

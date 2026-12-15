@@ -50,6 +50,18 @@ describe("desktop persistence", () => {
     expect(genbank.toUpperCase()).toContain("AACCGGTT");
   });
 
+  it("leaves no temporary file behind, whether or not the write succeeds", async () => {
+    const directory = await temporaryDirectory();
+    await atomicWriteSequenceDocument({ name: "ok", sequence: "ACGT" }, path.join(directory, "ok.gb"));
+    expect(await fs.readdir(directory)).toEqual(["ok.gb"]);
+
+    // A folder where the target should be makes both the rename and the direct write fail.
+    await fs.mkdir(path.join(directory, "taken.gb"));
+    await expect(atomicWriteSequenceDocument({ name: "taken", sequence: "ACGT" }, path.join(directory, "taken.gb")))
+      .rejects.toThrow();
+    expect((await fs.readdir(directory)).sort()).toEqual(["ok.gb", "taken.gb"]);
+  });
+
   it("keeps at most 50 isolated save checkpoints", async () => {
     const directory = await temporaryDirectory();
     const history = new HistoryService(path.join(directory, "history"));

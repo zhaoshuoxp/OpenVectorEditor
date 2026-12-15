@@ -8,7 +8,7 @@ declare module "@teselagen/bio-parsers" {
   }
   export function anyToJson(
     data: Buffer | Uint8Array | string | { buffer: Buffer },
-    options?: { fileName?: string }
+    options?: { fileName?: string; isProtein?: boolean }
   ): Promise<ParseResult[]>;
   export function jsonToFasta(document: SequenceDocument): string;
   export function jsonToBed(document: SequenceDocument): string;

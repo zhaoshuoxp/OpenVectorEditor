@@ -1,11 +1,13 @@
 import path from "node:path";
-import { pathToFileURL } from "node:url";
 import {
   app,
   BrowserWindow,
   dialog,
   ipcMain,
   nativeTheme,
+  session,
+  shell,
+  type BaseWindow,
   type IpcMainInvokeEvent
 } from "electron";
 import windowStateKeeper from "electron-window-state";
@@ -13,6 +15,7 @@ import { autoUpdater } from "electron-updater";
 import {
   alignmentRequestSchema,
   IPC_CHANNELS,
+  parseIpcRequest,
   preferencesPatchSchema,
   primerDesignRequestSchema,
   saveDocumentRequestSchema,
@@ -32,15 +35,19 @@ import {
   atomicWriteSequenceDocument,
   alignmentFileFilters,
   canonicalPath,
+  canSaveInPlace,
+  countAnnotations,
   documentNameFromPath,
+  isSequenceOnlyFormat,
   openFileFilters,
-  readSequenceFile,
-  readSequenceFiles,
+  parseSequenceFile,
   saveFileFilters
 } from "./services/file-service";
 import { HistoryService } from "./services/history-service";
 import { PreferencesService } from "./services/preferences-service";
 import { Primer3Service } from "./services/primer3-service";
+import { RecentDirectory } from "./services/recent-directory";
+import { isExternalWebUrl, isFileUrlOf } from "./services/renderer-url";
 import { focusedWindow, installApplicationMenu } from "./menu";
 
 // Matches --ove-bg in src/renderer/style.css so windows do not flash before the renderer paints.
@@ -51,20 +58,39 @@ interface WindowRecord {
   launchContext: LaunchContext;
   alignmentService: AlignmentService;
   primer3Service: Primer3Service;
+  /**
+   * The file this window shows a copy of, when Save must not write back to it: formats that
+   * can only be read (SnapGene, AB1, GFF) and files holding several sequences.
+   */
+  openedFrom: string | undefined;
+  /** Folder the Save dialog starts in once the window no longer has a file of its own. */
+  saveDirectory: string | undefined;
+  /** The renderer reported changes that are not on disk. */
+  edited: boolean;
+  closeApproved: boolean;
+  closeAfterSave: boolean;
+  closePromptOpen: boolean;
 }
+
+const WINDOW_CASCADE_OFFSET = 28;
 
 const applicationRoot = app.isPackaged ? app.getAppPath() : path.resolve(__dirname, "../..");
 const windows = new Map<number, WindowRecord>();
 const pendingMacFiles: string[] = [];
 let historyService: HistoryService;
 let preferencesService: PreferencesService;
+let recentDirectory: RecentDirectory;
 let updateDownloaded = false;
+/** Quit was requested; it resumes once a window that asked about unsaved changes has closed. */
+let quitRequested = false;
 
 const hasSingleInstanceLock = app.requestSingleInstanceLock();
 if (!hasSingleInstanceLock) app.quit();
 
-app.on("second-instance", (_event, commandLine) => {
-  const requestedPaths = findLaunchFiles(commandLine, !app.isPackaged);
+app.on("second-instance", (_event, commandLine, workingDirectory) => {
+  // Relative paths belong to the folder the second launch was started from, not ours.
+  const requestedPaths = findLaunchFiles(commandLine, !app.isPackaged)
+    .map((requestedPath) => path.resolve(workingDirectory, requestedPath));
   if (requestedPaths.length) void Promise.all(requestedPaths.map(openPath));
   else focusedWindow()?.focus();
 });
@@ -78,7 +104,10 @@ app.on("open-file", (event, filePath) => {
 app.whenReady().then(async () => {
   historyService = new HistoryService(path.join(app.getPath("userData"), "history"));
   preferencesService = new PreferencesService(app.getPath("userData"));
+  recentDirectory = new RecentDirectory(path.join(app.getPath("userData"), "recent-directory.json"));
+  await recentDirectory.load();
   registerIpcHandlers();
+  rememberExportDirectory();
   applyTheme((await preferencesService.get()).theme);
   nativeTheme.on("updated", () => {
     const background = currentWindowBackground();
@@ -86,14 +115,17 @@ app.whenReady().then(async () => {
   });
   configureAutoUpdater();
 
-  if (pendingMacFiles.length) {
-    const files = pendingMacFiles.splice(0);
-    await Promise.all(files.map(openPath));
-  } else {
-    const launchPaths = findLaunchFiles(process.argv, !app.isPackaged);
-    if (launchPaths.length) await Promise.all(launchPaths.map(openPath));
-    else await createWindow({ document: { circular: true } });
-  }
+  const launchPaths = pendingMacFiles.length
+    ? [...new Set(pendingMacFiles.splice(0))]
+    : findLaunchFiles(process.argv, !app.isPackaged);
+  await Promise.all(launchPaths.map(openPath));
+  // Also when every launch file failed to open: without a window, Windows and Linux would
+  // keep an invisible process alive that nothing can quit.
+  if (!windows.size) await createWindow({ document: { circular: true } });
+});
+
+app.on("before-quit", () => {
+  quitRequested = true;
 });
 
 app.on("activate", () => {
@@ -104,9 +136,10 @@ app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit();
 });
 
-async function createWindow(launchContext: LaunchContext): Promise<BrowserWindow> {
-  if (launchContext.filePath) {
-    const existing = findWindowByPath(launchContext.filePath);
+async function createWindow(launchContext: LaunchContext, openedFrom?: string): Promise<BrowserWindow> {
+  const sourcePath = launchContext.filePath ?? openedFrom;
+  if (sourcePath) {
+    const existing = findWindowByPath(sourcePath);
     if (existing) {
       if (existing.browserWindow.isMinimized()) existing.browserWindow.restore();
       existing.browserWindow.show();
@@ -116,9 +149,11 @@ async function createWindow(launchContext: LaunchContext): Promise<BrowserWindow
   }
 
   const state = windowStateKeeper({ defaultWidth: 1000, defaultHeight: 800 });
+  // Every window restores the same saved position, so later ones step away from the one in front.
+  const front = focusedWindow()?.getBounds();
   const browserWindow = new BrowserWindow({
-    x: state.x,
-    y: state.y,
+    x: front ? front.x + WINDOW_CASCADE_OFFSET : state.x,
+    y: front ? front.y + WINDOW_CASCADE_OFFSET : state.y,
     width: state.width,
     height: state.height,
     show: false,
@@ -146,17 +181,33 @@ async function createWindow(launchContext: LaunchContext): Promise<BrowserWindow
       root: alignerRoot(),
       platform: process.platform
     })),
-    primer3Service: new Primer3Service(app, applicationRoot)
+    primer3Service: new Primer3Service(app, applicationRoot),
+    openedFrom,
+    saveDirectory: undefined,
+    edited: false,
+    closeApproved: false,
+    closeAfterSave: false,
+    closePromptOpen: false
   };
   windows.set(webContentsId, record);
 
   browserWindow.once("ready-to-show", () => browserWindow.show());
+  browserWindow.on("close", (event) => {
+    if (!record.edited || record.closeApproved) return;
+    event.preventDefault();
+    void confirmClose(record);
+  });
   browserWindow.on("closed", () => {
     record.alignmentService.cancelAll();
     record.primer3Service.cancelAll();
     windows.delete(webContentsId);
+    if (quitRequested) setImmediate(() => app.quit());
   });
-  browserWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  // The editor never opens windows of its own; its help and documentation links go to the browser.
+  browserWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (isExternalWebUrl(url)) void shell.openExternal(url);
+    return { action: "deny" };
+  });
   browserWindow.webContents.on("preload-error", (_event, preloadPath, error) => {
     console.error(`Preload failed: ${preloadPath}`, error);
   });
@@ -165,7 +216,9 @@ async function createWindow(launchContext: LaunchContext): Promise<BrowserWindow
   });
   browserWindow.webContents.on("will-attach-webview", (event) => event.preventDefault());
   browserWindow.webContents.on("will-navigate", (event, targetUrl) => {
-    if (!isAllowedRendererUrl(targetUrl)) event.preventDefault();
+    if (isAllowedRendererUrl(targetUrl)) return;
+    event.preventDefault();
+    if (isExternalWebUrl(targetUrl)) void shell.openExternal(targetUrl);
   });
 
   const developmentUrl = process.env.VITE_DEV_SERVER_URL;
@@ -183,10 +236,33 @@ async function openPath(requestedPath: string): Promise<void> {
       existing.browserWindow.focus();
       return;
     }
-    const document = await readSequenceFile(filePath);
-    await createWindow({ document, filePath });
+    const { documents, warnings } = await parseSequenceFile(filePath);
+    const fileName = path.basename(filePath);
+    const notices = [...warnings];
+    let saveInPlace = canSaveInPlace(filePath);
+    if (documents.length > 1) {
+      saveInPlace = false;
+      notices.push(
+        `${fileName} contains ${documents.length} sequences and only the first one is shown. ` +
+        "Save will ask for a new file so the others are not overwritten."
+      );
+    } else if (!saveInPlace) {
+      notices.push(
+        `${fileName} was opened as a copy because this format cannot be written. ` +
+        "Save will ask for a new GenBank, FASTA or JSON file."
+      );
+    }
+    await createWindow(
+      {
+        document: documents[0]!,
+        ...(saveInPlace ? { filePath } : {}),
+        ...(notices.length ? { notices } : {})
+      },
+      saveInPlace ? undefined : filePath
+    );
   } catch (error) {
-    await dialog.showMessageBox({
+    // Not awaited: at launch the fallback window must not wait for this box to be dismissed.
+    void dialog.showMessageBox({
       type: "error",
       title: "Unable to Open Sequence",
       message: errorMessage(error)
@@ -195,21 +271,31 @@ async function openPath(requestedPath: string): Promise<void> {
 }
 
 async function openFilesFromDialog(parent?: BrowserWindow): Promise<void> {
+  const startIn = recentDirectory.current();
   const options: Electron.OpenDialogOptions = {
     filters: openFileFilters,
-    properties: ["openFile", "multiSelections"]
+    properties: ["openFile", "multiSelections"],
+    ...(startIn ? { defaultPath: startIn } : {})
   };
   const owner = parent ?? focusedWindow();
   const result = owner
     ? await dialog.showOpenDialog(owner, options)
     : await dialog.showOpenDialog(options);
-  if (result.canceled) return;
+  if (result.canceled || !result.filePaths.length) return;
+  await recentDirectory.remember(result.filePaths[0]!);
   await Promise.all(result.filePaths.map(openPath));
 }
 
 function registerIpcHandlers(): void {
   ipcMain.handle(IPC_CHANNELS.getLaunchContext, (event) => {
-    return getRecord(event).launchContext;
+    const record = getRecord(event);
+    const context = record.launchContext;
+    // Notices describe how the file was opened; a reload must not repeat them.
+    if (context.notices) {
+      const { notices: _delivered, ...rest } = context;
+      record.launchContext = rest;
+    }
+    return context;
   });
 
   ipcMain.handle(IPC_CHANNELS.openFiles, async (event) => {
@@ -223,33 +309,79 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle(IPC_CHANNELS.saveDocument, async (event, input: unknown) => {
-    const request = saveDocumentRequestSchema.parse(input) as SaveDocumentRequest;
+    const request = parseIpcRequest(saveDocumentRequestSchema, input) as SaveDocumentRequest;
     const record = getRecord(event);
-    let filePath = record.launchContext.filePath;
+    try {
+      let filePath = record.launchContext.filePath;
 
-    if (request.mode === "saveAs" || !filePath) {
-      const suggestedName = `${request.document.name || "Untitled_Sequence"}.gb`;
-      const result = await dialog.showSaveDialog(record.browserWindow, {
-        filters: saveFileFilters,
-        title: suggestedName,
-        defaultPath: filePath ?? path.join(app.getPath("downloads"), suggestedName),
-        buttonLabel: request.mode === "saveAs" ? "Save file as" : "Save file"
-      });
-      if (result.canceled || !result.filePath) return { canceled: true };
-      filePath = await canonicalPath(result.filePath);
+      if (request.mode === "saveAs" || !filePath) {
+        const suggestedName = `${request.document.name || "Untitled_Sequence"}.gb`;
+        const result = await dialog.showSaveDialog(record.browserWindow, {
+          filters: saveFileFilters,
+          title: suggestedName,
+          defaultPath: filePath ?? suggestedSavePath(record, suggestedName),
+          buttonLabel: request.mode === "saveAs" ? "Save file as" : "Save file"
+        });
+        if (result.canceled || !result.filePath) {
+          abandonClose(record);
+          return { canceled: true };
+        }
+        filePath = await canonicalPath(result.filePath);
+        await recentDirectory.remember(filePath);
+      }
+
+      const documentName = documentNameFromPath(filePath);
+      const document = { ...request.document, name: documentName } as SequenceDocument;
+      await atomicWriteSequenceDocument(document, filePath);
+      record.launchContext = { document, filePath };
+      record.openedFrom = undefined;
+      record.saveDirectory = undefined;
+      setEdited(record, false);
+      try {
+        await historyService.record(filePath, document);
+      } catch (error) {
+        // The file is on disk; a checkpoint that could not be written must not report a failed save.
+        console.warn(`Could not record a version checkpoint: ${errorMessage(error)}`);
+      }
+
+      const lostAnnotations = isSequenceOnlyFormat(filePath) ? countAnnotations(document) : 0;
+      const warning = lostAnnotations
+        ? `FASTA files store only the sequence, so ${lostAnnotations} annotation(s) were not saved. ` +
+          "Use Save As and choose GenBank to keep them."
+        : undefined;
+      if (record.closeAfterSave) {
+        record.closeAfterSave = false;
+        // Stay open when something was left out, so the warning can be read.
+        if (warning) quitRequested = false;
+        else {
+          record.closeApproved = true;
+          setImmediate(() => {
+            if (!record.browserWindow.isDestroyed()) record.browserWindow.close();
+          });
+        }
+      }
+      return { canceled: false, filePath, documentName, ...(warning ? { warning } : {}) };
+    } catch (error) {
+      abandonClose(record);
+      throw error;
     }
+  });
 
-    const documentName = documentNameFromPath(filePath);
-    const document = { ...request.document, name: documentName } as SequenceDocument;
-    await atomicWriteSequenceDocument(document, filePath);
-    record.launchContext = { document, filePath };
-    await historyService.record(filePath, document);
-    return { canceled: false, filePath, documentName };
+  ipcMain.handle(IPC_CHANNELS.setDocumentEdited, (event, edited: unknown) => {
+    setEdited(getRecord(event), edited === true);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.detachFile, (event) => {
+    const record = getRecord(event);
+    const { filePath, ...rest } = record.launchContext;
+    if (!filePath) return;
+    record.saveDirectory = path.dirname(filePath);
+    record.launchContext = rest;
   });
 
   ipcMain.handle(IPC_CHANNELS.designPrimers, async (event, input: unknown) => {
     const record = getRecord(event);
-    return record.primer3Service.design(primerDesignRequestSchema.parse(input) as PrimerDesignRequest);
+    return record.primer3Service.design(parseIpcRequest(primerDesignRequestSchema, input) as PrimerDesignRequest);
   });
 
   ipcMain.handle(IPC_CHANNELS.cancelPrimerDesign, (event) => {
@@ -258,7 +390,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle(IPC_CHANNELS.runAlignment, async (event, input: unknown) => {
     const record = getRecord(event);
-    return record.alignmentService.align(alignmentRequestSchema.parse(input) as AlignmentRequest);
+    return record.alignmentService.align(parseIpcRequest(alignmentRequestSchema, input) as AlignmentRequest);
   });
 
   ipcMain.handle(IPC_CHANNELS.listAlignmentMethods, (event) => {
@@ -271,19 +403,23 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle(IPC_CHANNELS.chooseAlignmentFiles, async (event) => {
     const record = getRecord(event);
+    const startIn = recentDirectory.current();
     const result = await dialog.showOpenDialog(record.browserWindow, {
       filters: alignmentFileFilters,
-      properties: ["openFile", "multiSelections"]
+      properties: ["openFile", "multiSelections"],
+      ...(startIn ? { defaultPath: startIn } : {})
     });
-    if (result.canceled) return [];
+    if (result.canceled || !result.filePaths.length) return [];
+    await recentDirectory.remember(result.filePaths[0]!);
     const groups = await Promise.all(
-      result.filePaths.map(async (filePath) => ({
-        filePath,
-        documents: await readSequenceFiles(filePath)
-      }))
+      result.filePaths.map(async (filePath) => ({ filePath, ...(await parseSequenceFile(filePath)) }))
     );
-    return groups.flatMap(({ filePath, documents }) =>
-      documents.map((document) => ({ filePath, document }))
+    return groups.flatMap(({ filePath, documents, warnings }) =>
+      documents.map((document, index) => ({
+        filePath,
+        document,
+        ...(index === 0 && warnings.length ? { warnings } : {})
+      }))
     );
   });
 
@@ -305,7 +441,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle(IPC_CHANNELS.setPreferences, (event, input: unknown) => {
     getRecord(event);
-    return updatePreferences(preferencesPatchSchema.parse(input) as Partial<AppPreferences>);
+    return updatePreferences(parseIpcRequest(preferencesPatchSchema, input) as Partial<AppPreferences>);
   });
 
   ipcMain.handle(IPC_CHANNELS.restartForUpdate, (event) => {
@@ -324,6 +460,94 @@ function getRecord(event: IpcMainInvokeEvent): WindowRecord {
   const record = windows.get(event.sender.id);
   if (!record) throw new Error("The requesting window is no longer registered.");
   return record;
+}
+
+function setEdited(record: WindowRecord, edited: boolean): void {
+  record.edited = edited;
+  // macOS marks the close button of a window with unsaved changes.
+  if (process.platform === "darwin" && !record.browserWindow.isDestroyed()) {
+    record.browserWindow.setDocumentEdited(edited);
+  }
+}
+
+/** A close that was waiting for a save did not happen; a pending quit stops with it. */
+function abandonClose(record: WindowRecord): void {
+  if (record.closeAfterSave) quitRequested = false;
+  record.closeAfterSave = false;
+}
+
+function suggestedSavePath(record: WindowRecord, suggestedName: string): string {
+  if (record.openedFrom) {
+    return path.join(path.dirname(record.openedFrom), `${documentNameFromPath(record.openedFrom)}.gb`);
+  }
+  return path.join(record.saveDirectory ?? recentDirectory.current() ?? app.getPath("downloads"), suggestedName);
+}
+
+/**
+ * The editor's Export commands (GenBank, FASTA, JSON, images) arrive as downloads. Their save
+ * dialog starts in the last used folder too, and the folder chosen there is remembered.
+ */
+function rememberExportDirectory(): void {
+  session.defaultSession.on("will-download", (_event, item) => {
+    const startIn = recentDirectory.current();
+    if (startIn) item.setSaveDialogOptions({ defaultPath: path.join(startIn, item.getFilename()) });
+    item.once("done", (_done, state) => {
+      const savedTo = item.getSavePath();
+      if (state === "completed" && savedTo) void recentDirectory.remember(savedTo);
+    });
+  });
+}
+
+/** Closing, quitting and installing an update all pass through here before changes are dropped. */
+async function confirmClose(record: WindowRecord): Promise<void> {
+  if (record.closePromptOpen) return;
+  record.closePromptOpen = true;
+  try {
+    const { browserWindow } = record;
+    if (browserWindow.isMinimized()) browserWindow.restore();
+    browserWindow.show();
+    const name = browserWindow.getTitle().replace(/^.*? -- /, "") || "this sequence";
+    const { response } = await dialog.showMessageBox(browserWindow, {
+      type: "warning",
+      buttons: ["Save", "Don't Save", "Cancel"],
+      defaultId: 0,
+      cancelId: 2,
+      message: `Do you want to save the changes you made to ${name}?`,
+      detail: "Your changes will be lost if you don't save them."
+    });
+    if (browserWindow.isDestroyed()) return;
+    if (response === 0) {
+      record.closeAfterSave = true;
+      browserWindow.webContents.send(IPC_CHANNELS.nativeCommand, "save" satisfies NativeCommand);
+    } else if (response === 1) {
+      record.closeApproved = true;
+      browserWindow.close();
+    } else {
+      quitRequested = false;
+    }
+  } finally {
+    record.closePromptOpen = false;
+  }
+}
+
+/** Reloading shows the last saved document again, so it asks before dropping unsaved changes. */
+async function reloadWindow(target: BaseWindow | undefined, ignoreCache: boolean): Promise<void> {
+  const record = [...windows.values()].find(({ browserWindow }) => browserWindow === (target ?? focusedWindow()));
+  if (!record) return;
+  if (record.edited) {
+    const { response } = await dialog.showMessageBox(record.browserWindow, {
+      type: "warning",
+      buttons: ["Reload", "Cancel"],
+      defaultId: 1,
+      cancelId: 1,
+      message: "Reload and discard unsaved changes?",
+      detail: "Reloading shows the last saved version of this sequence."
+    });
+    if (response !== 0 || record.browserWindow.isDestroyed()) return;
+  }
+  setEdited(record, false);
+  if (ignoreCache) record.browserWindow.webContents.reloadIgnoringCache();
+  else record.browserWindow.webContents.reload();
 }
 
 function configureAutoUpdater(): void {
@@ -383,6 +607,7 @@ function applyTheme(theme: ThemeMode): void {
     createNewWindow: () => void createWindow({ document: { circular: true } }),
     openFiles: () => openFilesFromDialog(focusedWindow()),
     openPrimerDesign: () => sendNativeCommand("primer-design"),
+    reloadWindow: (target, ignoreCache) => void reloadWindow(target, ignoreCache),
     theme,
     setTheme: (next) => void updatePreferences({ theme: next })
   });
@@ -405,10 +630,10 @@ function sendNativeCommand(command: NativeCommand): void {
 
 function findWindowByPath(filePath: string): WindowRecord | undefined {
   const normalized = path.normalize(filePath);
-  return [...windows.values()].find(
-    ({ launchContext }) =>
-      launchContext.filePath && path.normalize(launchContext.filePath) === normalized
-  );
+  return [...windows.values()].find(({ launchContext, openedFrom }) => {
+    const sourcePath = launchContext.filePath ?? openedFrom;
+    return sourcePath !== undefined && path.normalize(sourcePath) === normalized;
+  });
 }
 
 export function findLaunchFiles(commandLine: string[], development: boolean): string[] {
@@ -428,8 +653,7 @@ function isAllowedRendererUrl(targetUrl: string): boolean {
       return false;
     }
   }
-  const rendererUrl = pathToFileURL(path.join(__dirname, "../renderer/index.html")).href;
-  return targetUrl === rendererUrl || targetUrl.startsWith(`${rendererUrl}#`);
+  return isFileUrlOf(targetUrl, path.join(__dirname, "../renderer/index.html"));
 }
 
 function errorMessage(error: unknown): string {

@@ -14,6 +14,8 @@ export const IPC_CHANNELS = {
   getPreferences: "desktop:get-preferences",
   setPreferences: "desktop:set-preferences",
   restartForUpdate: "desktop:restart-for-update",
+  setDocumentEdited: "desktop:set-document-edited",
+  detachFile: "desktop:detach-file",
   nativeCommand: "desktop:native-command",
   updateStatus: "desktop:update-status",
   preferencesChanged: "desktop:preferences-changed"

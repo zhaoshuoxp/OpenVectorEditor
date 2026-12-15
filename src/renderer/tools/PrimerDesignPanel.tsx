@@ -8,6 +8,7 @@ import type {
 } from "@ove/contracts";
 import { getRangeSequence, normalizeDnaSequence } from "@ove/editor-engine/sequence";
 import { selectedSequence, selectionToDisplayRange } from "../domain/sequence";
+import { describeError } from "../errors";
 
 interface PrimerDesignPanelProps {
   document: SequenceDocument;
@@ -134,7 +135,7 @@ export function PrimerDesignPanel({ document, selection, close, design, cancel }
         setStatusMessage(explanation || "Primer3 did not return primers for these constraints.", true);
       } else setStatusMessage(`Primer3 returned ${response.results.length} result(s).`);
     } catch (error) {
-      setStatusMessage(error instanceof Error ? error.message : "Primer3 failed.", true);
+      setStatusMessage(describeError(error, "Primer3 failed."), true);
     } finally {
       setBusy(false);
     }
