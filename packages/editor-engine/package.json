@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./sequence": "./src/sequence.ts"
+    "./sequence": "./src/sequence.ts",
+    "./panels": "./src/panels.ts"
   }
 }

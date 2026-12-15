@@ -16,6 +16,7 @@ import {
 } from "@ove/editor-engine";
 import { TOOL_REGISTRY } from "./tools/registry";
 import { ThemeSwitch, usePrefersDark } from "./theme";
+import { releaseCircularLabelWidths } from "./map-labels";
 
 const originalTitle = "Open Vector Editor";
 
@@ -71,6 +72,8 @@ export function App() {
         axisFontScalePercent: preferences.axisFontScalePercent,
         onAxisFontScaleChange: (percent) => void updateAxisFontScale(percent),
         onOpenTool: setActiveTool,
+        onNewWindow: () => void window.desktopApi.newWindow(),
+        onOpenFiles: () => void window.desktopApi.openFiles(),
         onRename: setTitle,
         onSave: async (mode, document, onSuccess) => {
           const result = await window.desktopApi.saveDocument({ mode, document });
@@ -95,8 +98,10 @@ export function App() {
       return;
     }
     sessionRef.current = session;
+    const stopReleasingLabels = releaseCircularLabelWidths(editorNode);
     setTitle(launch.document.name);
     return () => {
+      stopReleasingLabels();
       sessionRef.current = null;
       session.destroy();
       if (editorNode.isConnected) editorNode.remove();

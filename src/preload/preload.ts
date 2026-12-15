@@ -10,6 +10,7 @@ import { IPC_CHANNELS } from "@ove/contracts/ipc";
 const desktopApi: DesktopApi = {
   getLaunchContext: () => ipcRenderer.invoke(IPC_CHANNELS.getLaunchContext),
   openFiles: () => ipcRenderer.invoke(IPC_CHANNELS.openFiles),
+  newWindow: () => ipcRenderer.invoke(IPC_CHANNELS.newWindow),
   saveDocument: (request) => ipcRenderer.invoke(IPC_CHANNELS.saveDocument, request),
   designPrimers: (request) => ipcRenderer.invoke(IPC_CHANNELS.designPrimers, request),
   cancelPrimerDesign: () => ipcRenderer.invoke(IPC_CHANNELS.cancelPrimerDesign),

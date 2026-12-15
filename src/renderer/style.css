@@ -1,6 +1,11 @@
 /*
  * Desktop theme for Open Vector Editor.
  *
+ * The look follows classic desktop sequence editors such as SnapGene: neutral grey window
+ * chrome with a soft gradient, colourful toolbar icons with captions, view tabs along the
+ * bottom of each pane, square-cornered controls, light-blue hover highlights and a plain
+ * white map canvas with sans-serif labels.
+ *
  * Every colour is a token. Light values live on :root and dark values on .bp3-dark, which
  * the renderer puts on <body> (Blueprint and OVE key their own dark styles off that class,
  * and Blueprint portals popovers, dialogs and toasts into <body>, so they inherit the tokens).
@@ -8,41 +13,72 @@
  */
 
 :root {
-  --ove-font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-  --ove-mono: "SF Mono", Menlo, Monaco, "Ubuntu Mono", Consolas, monospace;
-  --ove-radius-sm: 6px;
-  --ove-radius: 8px;
-  --ove-radius-lg: 12px;
+  --ove-font: -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  --ove-map-font: Arial, "Helvetica Neue", Helvetica, "Liberation Sans", sans-serif;
+  --ove-mono: Menlo, Consolas, "DejaVu Sans Mono", "Courier New", monospace;
+  --ove-radius-sm: 3px;
+  --ove-radius: 4px;
+  --ove-radius-lg: 5px;
 
   --ove-bg: #ffffff;
-  --ove-chrome: #f5f6f8;
+  --ove-chrome: #ececec;
+  --ove-chrome-top: #fafafa;
+  --ove-chrome-bottom: #e1e1e1;
   --ove-surface: #ffffff;
   --ove-surface-raised: #ffffff;
-  --ove-surface-sunken: #f3f4f6;
+  --ove-surface-sunken: #ececec;
+  --ove-group-bg: #f6f6f6;
   --ove-input-bg: #ffffff;
-  --ove-hover: rgba(15, 23, 42, .06);
-  --ove-pressed: rgba(15, 23, 42, .1);
-  --ove-border: #e4e7eb;
-  --ove-border-strong: #cdd2d9;
-  --ove-text: #1f2328;
-  --ove-text-muted: #5f6b7a;
-  --ove-text-faint: #a0a8b3;
-  --ove-icon: #46505c;
-  --ove-accent: #2563eb;
-  --ove-accent-hover: #1d4ed8;
-  --ove-accent-soft: rgba(37, 99, 235, .12);
-  --ove-accent-text: #1d5bd8;
+  --ove-hover: #dceafb;
+  --ove-hover-border: #9fc0ea;
+  --ove-pressed: #c3daf6;
+  --ove-pressed-border: #7ea7dc;
+  --ove-border: #c9c9c9;
+  --ove-border-strong: #a7a7a7;
+  --ove-text: #1d1d1d;
+  --ove-text-muted: #575757;
+  --ove-text-faint: #a3a3a3;
+  --ove-icon: #3b3b3b;
+  --ove-accent: #2d6fd2;
+  --ove-accent-hover: #245dba;
+  --ove-accent-soft: #cfe1f8;
+  --ove-accent-text: #1f5bb8;
   --ove-on-accent: #ffffff;
-  --ove-danger: #d1242f;
-  --ove-code-bg: #f1f3f6;
-  --ove-chip-bg: #e9ecf0;
-  --ove-tooltip-bg: #1f2328;
-  --ove-tooltip-text: #ffffff;
-  --ove-scrollbar: rgba(15, 23, 42, .2);
-  --ove-scrollbar-hover: rgba(15, 23, 42, .35);
-  --ove-shadow-sm: 0 1px 2px rgba(15, 23, 42, .06);
-  --ove-shadow-lg: 0 0 0 1px rgba(15, 23, 42, .08), 0 8px 24px rgba(15, 23, 42, .14), 0 2px 6px rgba(15, 23, 42, .06);
-  --ove-focus-ring: 0 0 0 3px var(--ove-accent-soft);
+  --ove-menu-hover: #cde4fb;
+  --ove-menu-hover-border: #99c3f0;
+  --ove-danger: #c62828;
+  --ove-code-bg: #f4f4f4;
+  --ove-chip-bg: #e0e0e0;
+  --ove-tab-strip: #d9d9d9;
+  --ove-tab-bg: #e8e8e8;
+  --ove-tab-hover: #f2f2f2;
+  --ove-tooltip-bg: #ffffe1;
+  --ove-tooltip-text: #1d1d1d;
+  --ove-tooltip-border: #7f7f7f;
+  --ove-map-label: #1d1d1d;
+  --ove-map-enzyme: #1d1d1d;
+  --ove-scrollbar: #c2c2c2;
+  --ove-scrollbar-hover: #a0a0a0;
+  --ove-button-top: #ffffff;
+  --ove-button-bottom: #e9e9e9;
+  --ove-shadow-sm: 0 1px 1px rgba(0, 0, 0, .06);
+  --ove-shadow-lg: 0 0 0 1px rgba(0, 0, 0, .18), 0 4px 14px rgba(0, 0, 0, .18);
+  --ove-focus-ring: 0 0 0 2px var(--ove-accent-soft);
+
+  /* Toolbar icon colours, one per tool, in the spirit of SnapGene's colourful toolbar. */
+  --tool-save: #2463c4;
+  --tool-export: #2e8540;
+  --tool-import: #6b4fbb;
+  --tool-history: #5b6b7a;
+  --tool-enzymes: #cc2b2b;
+  --tool-features: #2e8b3d;
+  --tool-align: #7b3fb0;
+  --tool-versions: #8a5a2b;
+  --tool-orfs: #e0700f;
+  --tool-lock: #b8860b;
+  --tool-find: #1f6fc4;
+  --tool-show: #3d5a73;
+  --tool-primers: #d1480f;
 
   color-scheme: light;
   font-family: var(--ove-font);
@@ -50,39 +86,68 @@
 }
 
 .bp3-dark {
-  --ove-bg: #1b1d21;
-  --ove-chrome: #222428;
-  --ove-surface: #26292e;
-  --ove-surface-raised: #2c2f35;
-  --ove-surface-sunken: #1b1d21;
-  --ove-input-bg: #1f2125;
-  --ove-hover: rgba(255, 255, 255, .07);
-  --ove-pressed: rgba(255, 255, 255, .12);
-  --ove-border: #33363c;
-  --ove-border-strong: #464a52;
-  --ove-text: #e6e8eb;
-  --ove-text-muted: #a2aab4;
-  --ove-text-faint: #6b727c;
-  --ove-icon: #c3c9d1;
-  --ove-accent: #4c8dff;
-  --ove-accent-hover: #6aa1ff;
-  --ove-accent-soft: rgba(76, 141, 255, .2);
-  --ove-accent-text: #7eacff;
+  --ove-bg: #1e1e1e;
+  --ove-chrome: #2b2b2b;
+  --ove-chrome-top: #353535;
+  --ove-chrome-bottom: #282828;
+  --ove-surface: #252526;
+  --ove-surface-raised: #2d2d30;
+  --ove-surface-sunken: #202020;
+  --ove-group-bg: #282829;
+  --ove-input-bg: #1b1b1b;
+  --ove-hover: rgba(80, 150, 240, .18);
+  --ove-hover-border: #3f6799;
+  --ove-pressed: rgba(80, 150, 240, .3);
+  --ove-pressed-border: #5181bd;
+  --ove-border: #3e3e3e;
+  --ove-border-strong: #575757;
+  --ove-text: #e4e4e4;
+  --ove-text-muted: #ababab;
+  --ove-text-faint: #6c6c6c;
+  --ove-icon: #d2d2d2;
+  --ove-accent: #4a8fe7;
+  --ove-accent-hover: #67a2ee;
+  --ove-accent-soft: rgba(74, 143, 231, .28);
+  --ove-accent-text: #7fb2f5;
   --ove-on-accent: #ffffff;
+  --ove-menu-hover: #264f78;
+  --ove-menu-hover-border: #3a6a9c;
   --ove-danger: #ff7b72;
-  --ove-code-bg: #1f2125;
-  --ove-chip-bg: #3a3e45;
-  --ove-tooltip-bg: #e6e8eb;
-  --ove-tooltip-text: #1b1d21;
-  --ove-scrollbar: rgba(255, 255, 255, .18);
-  --ove-scrollbar-hover: rgba(255, 255, 255, .32);
-  --ove-shadow-sm: 0 1px 2px rgba(0, 0, 0, .3);
-  --ove-shadow-lg: 0 0 0 1px rgba(255, 255, 255, .08), 0 10px 28px rgba(0, 0, 0, .5), 0 2px 6px rgba(0, 0, 0, .3);
+  --ove-code-bg: #1b1b1b;
+  --ove-chip-bg: #3a3a3a;
+  --ove-tab-strip: #232323;
+  --ove-tab-bg: #2e2e2e;
+  --ove-tab-hover: #383838;
+  --ove-tooltip-bg: #3c3c3c;
+  --ove-tooltip-text: #ececec;
+  --ove-tooltip-border: #5c5c5c;
+  --ove-map-label: #e4e4e4;
+  --ove-map-enzyme: #e4e4e4;
+  --ove-scrollbar: #4a4a4a;
+  --ove-scrollbar-hover: #646464;
+  --ove-button-top: #3a3a3a;
+  --ove-button-bottom: #303030;
+  --ove-shadow-sm: 0 1px 1px rgba(0, 0, 0, .3);
+  --ove-shadow-lg: 0 0 0 1px rgba(255, 255, 255, .1), 0 6px 18px rgba(0, 0, 0, .5);
+
+  --tool-save: #5b9cf0;
+  --tool-export: #5cc26f;
+  --tool-import: #a58cf0;
+  --tool-history: #a3b1bf;
+  --tool-enzymes: #f06a6a;
+  --tool-features: #5cc26f;
+  --tool-align: #b685e6;
+  --tool-versions: #d1a06e;
+  --tool-orfs: #f5a04a;
+  --tool-lock: #e3b341;
+  --tool-find: #6aaaf0;
+  --tool-show: #9fb6cc;
+  --tool-primers: #f5814f;
 }
 
-:root:has(body.bp3-dark) { color-scheme: dark; background: #1b1d21; }
+:root:has(body.bp3-dark) { color-scheme: dark; background: #1e1e1e; }
 /* Before React has applied the theme class (the main process sets prefers-color-scheme). */
-@media (prefers-color-scheme: dark) { :root { background: #1b1d21; } }
+@media (prefers-color-scheme: dark) { :root { background: #1e1e1e; } }
 
 html,
 body,
@@ -95,7 +160,7 @@ body,
   overflow: hidden;
 }
 
-body { background: var(--ove-bg); color: var(--ove-text); }
+body { background: var(--ove-bg); color: var(--ove-text); font-size: 13px; }
 button, input, textarea, select { font: inherit; }
 button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible {
   outline: 2px solid var(--ove-accent);
@@ -103,11 +168,14 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 }
 ::selection { background: var(--ove-accent-soft); }
 
-::-webkit-scrollbar { width: 11px; height: 11px; }
-::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+/* Classic, always-visible scrollbars with a light track. */
+::-webkit-scrollbar { width: 14px; height: 14px; }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: var(--ove-chrome); }
+::-webkit-scrollbar-track:vertical { border-left: 1px solid var(--ove-border); }
+::-webkit-scrollbar-track:horizontal { border-top: 1px solid var(--ove-border); }
 ::-webkit-scrollbar-thumb {
   border: 3px solid transparent;
-  border-radius: 999px;
+  border-radius: 7px;
   background: var(--ove-scrollbar) padding-box;
 }
 ::-webkit-scrollbar-thumb:hover { background-color: var(--ove-scrollbar-hover); }
@@ -120,149 +188,317 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 
 .veToolbar-outer,
 .bp3-dark .veToolbar-outer {
-  border-bottom: 1px solid var(--ove-border);
-  background: var(--ove-chrome);
+  border-bottom: 1px solid var(--ove-border-strong);
+  background: linear-gradient(var(--ove-chrome-top), var(--ove-chrome-bottom));
 }
 
-.tg-menu-bar .tg-menu-bar-item.bp3-button {
-  min-height: 26px;
-  height: 26px;
-  margin: 4px 1px;
-  padding: 0 10px;
-  border-radius: var(--ove-radius-sm);
+.veMenuBarContainer {
+  box-sizing: border-box;
+  border-bottom: 1px solid var(--ove-border);
+  background: var(--ove-chrome-top);
+}
+.tg-menu-bar { padding-left: 4px; }
+.tg-menu-bar .tg-menu-bar-item.bp3-button,
+.bp3-dark .tg-menu-bar .tg-menu-bar-item.bp3-button {
+  min-height: 22px;
+  height: 22px;
+  margin: 2px 0;
+  padding: 0 9px;
+  border: 1px solid transparent;
+  border-radius: 0;
   color: var(--ove-text);
   font-size: 13px;
-  font-weight: 500;
+  font-weight: 400;
 }
 .tg-menu-bar .tg-menu-bar-item.bp3-button:hover,
-.tg-menu-bar .bp3-popover-open .tg-menu-bar-item.bp3-button {
-  background: var(--ove-hover);
+.tg-menu-bar .bp3-popover-open .tg-menu-bar-item.bp3-button,
+.bp3-dark .tg-menu-bar .tg-menu-bar-item.bp3-button:hover,
+.bp3-dark .tg-menu-bar .bp3-popover-open .tg-menu-bar-item.bp3-button {
+  border-color: var(--ove-menu-hover-border);
+  background: var(--ove-menu-hover);
   color: var(--ove-text);
 }
 
-/* OVE renders each tool as a minimal, primary-intent Blueprint AnchorButton. */
+.veTools-displayMenuBarAboveTools { padding: 3px 8px 2px !important; row-gap: 2px; }
+.veToolbarSpacer { width: 2px !important; }
+
+/*
+ * OVE renders each tool as a minimal, primary-intent Blueprint AnchorButton holding an icon.
+ * The button becomes a column so a caption can sit under the icon, as in SnapGene.
+ */
 .veToolbarItemOuter .bp3-button.bp3-minimal.bp3-intent-primary,
 .bp3-dark .veToolbarItemOuter .bp3-button.bp3-minimal.bp3-intent-primary {
+  flex-direction: column;
+  justify-content: center;
+  gap: 1px;
+  min-width: 46px;
+  min-height: 44px;
+  padding: 3px 4px 2px;
+  border: 1px solid transparent;
   border-radius: var(--ove-radius-sm);
   background: transparent;
   color: var(--ove-icon);
-  transition: background-color .12s ease, color .12s ease;
 }
+/* OVE pins toolbar items to 32px, which would clip the captions. */
+.veToolbar .veToolbarItemOuter,
+.veToolbar .veToolbarItemOuter .veToolbarItem { height: auto; }
+.veToolbar .veToolbarItemOuter .veToolbarIcon { width: auto; height: auto; }
+.veToolbarItemOuter .bp3-button.bp3-minimal.bp3-intent-primary::after {
+  color: var(--ove-text);
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 13px;
+  white-space: nowrap;
+}
+.veToolbarItemOuter .bp3-button.bp3-minimal.bp3-intent-primary .bp3-icon > svg:not([fill]) { width: 20px; height: 20px; }
 .veToolbarItemOuter .bp3-button.bp3-minimal.bp3-intent-primary:not(.bp3-disabled):hover,
 .bp3-dark .veToolbarItemOuter .bp3-button.bp3-minimal.bp3-intent-primary:not(.bp3-disabled):hover {
+  border-color: var(--ove-hover-border);
   background: var(--ove-hover);
-  color: var(--ove-text);
 }
 .veToolbarItemOuter .bp3-button.bp3-minimal.bp3-intent-primary:not(.bp3-disabled):active,
-.bp3-dark .veToolbarItemOuter .bp3-button.bp3-minimal.bp3-intent-primary:not(.bp3-disabled):active { background: var(--ove-pressed); }
+.bp3-dark .veToolbarItemOuter .bp3-button.bp3-minimal.bp3-intent-primary:not(.bp3-disabled):active,
 .veToolbarItemOuter .bp3-button.bp3-minimal.bp3-intent-primary.bp3-active,
 .bp3-dark .veToolbarItemOuter .bp3-button.bp3-minimal.bp3-intent-primary.bp3-active {
-  background: var(--ove-accent-soft);
-  color: var(--ove-accent-text);
+  border-color: var(--ove-pressed-border);
+  background: var(--ove-pressed);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, .12);
 }
 .veToolbarItemOuter .bp3-button.bp3-minimal.bp3-intent-primary.bp3-disabled,
 .bp3-dark .veToolbarItemOuter .bp3-button.bp3-minimal.bp3-intent-primary.bp3-disabled {
   background: transparent;
-  color: var(--ove-text-faint);
+  color: var(--ove-text-faint) !important;
+  opacity: .55;
 }
 .veToolbarItemOuter .bp3-button .bp3-icon,
 .veToolbar .veToolbarItemOuter .veToolbarIcon,
 .veToolbar .veToolbarItemOuter .veToolbarIcon :is(img, svg, object) svg { color: inherit; }
-.veToolbarDropdown { color: var(--ove-text-faint); }
+.veToolbarDropdown { align-self: center; color: var(--ove-text-muted); }
 .veToolbarDropdown:hover, .veToolbarDropdown.isOpen { color: var(--ove-text); }
+
+.ve-tool-container-saveTool .bp3-button { color: var(--tool-save) !important; }
+.ve-tool-container-downloadTool .bp3-button { color: var(--tool-export) !important; }
+.ve-tool-container-importTool .bp3-button { color: var(--tool-import) !important; }
+.ve-tool-container-undoTool .bp3-button,
+.ve-tool-container-redoTool .bp3-button { color: var(--tool-history) !important; }
+.ve-tool-container-cutsiteTool .bp3-button { color: var(--tool-enzymes) !important; }
+.ve-tool-container-featureTool .bp3-button { color: var(--tool-features) !important; }
+.ve-tool-container-alignmentTool .bp3-button { color: var(--tool-align) !important; }
+.ve-tool-container-versionHistoryTool .bp3-button { color: var(--tool-versions) !important; }
+.ve-tool-container-orfTool .bp3-button { color: var(--tool-orfs) !important; }
+.ve-tool-container-editTool .bp3-button { color: var(--tool-lock) !important; }
+.ve-tool-container-findTool .bp3-button { color: var(--tool-find) !important; }
+.ve-tool-container-visibilityTool .bp3-button { color: var(--tool-show) !important; }
+.ve-tool-container-oligoTool .bp3-button { color: var(--tool-primers) !important; }
+
+.ve-tool-container-saveTool .bp3-button::after { content: "Save"; }
+.ve-tool-container-downloadTool .bp3-button::after { content: "Export"; }
+.ve-tool-container-importTool .bp3-button::after { content: "Import"; }
+.ve-tool-container-undoTool .bp3-button::after { content: "Undo"; }
+.ve-tool-container-redoTool .bp3-button::after { content: "Redo"; }
+.ve-tool-container-cutsiteTool .bp3-button::after { content: "Enzymes"; }
+.ve-tool-container-featureTool .bp3-button::after { content: "Features"; }
+.ve-tool-container-alignmentTool .bp3-button::after { content: "Align"; }
+.ve-tool-container-versionHistoryTool .bp3-button::after { content: "History"; }
+.ve-tool-container-orfTool .bp3-button::after { content: "ORFs"; }
+.ve-tool-container-editTool .bp3-button::after { content: "Lock"; }
+.ve-tool-container-findTool .bp3-button::after { content: "Find"; }
+.ve-tool-container-visibilityTool .bp3-button::after { content: "Show"; }
+.ve-tool-container-oligoTool .bp3-button::after { content: "Primers"; }
 
 /* Theme switch occupies the slot of the former dark-mode button at the right of the menu bar. */
 .themeSwitch {
   position: absolute;
-  top: 6px;
-  right: 10px;
+  top: 2px;
+  right: 8px;
   z-index: 100000;
   display: inline-flex;
-  gap: 2px;
-  padding: 2px;
-  border-radius: var(--ove-radius);
-  background: var(--ove-hover);
+  border: 1px solid var(--ove-border-strong);
+  border-radius: var(--ove-radius-sm);
+  overflow: hidden;
+  background: linear-gradient(var(--ove-button-top), var(--ove-button-bottom));
 }
 .themeSwitch__option {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 22px;
+  width: 26px;
+  height: 20px;
   padding: 0;
   border: 0;
-  border-radius: var(--ove-radius-sm);
+  border-left: 1px solid var(--ove-border);
   background: transparent;
   color: var(--ove-text-muted);
   cursor: pointer;
-  transition: background-color .12s ease, color .12s ease;
 }
-.themeSwitch__option .bp3-icon-standard { font-size: 13px; }
-.themeSwitch__option:hover { color: var(--ove-text); }
+.themeSwitch__option:first-child { border-left: 0; }
+.themeSwitch__option .bp3-icon-standard { font-size: 12px; }
+.themeSwitch__option:hover { background: var(--ove-hover); color: var(--ove-text); }
 .themeSwitch__option[aria-checked="true"] {
-  background: var(--ove-surface-raised);
+  background: var(--ove-pressed);
   color: var(--ove-accent-text);
-  box-shadow: var(--ove-shadow-sm), 0 0 0 1px var(--ove-border);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, .12);
 }
 
-/* ---------- Panels, tabs and splitter ---------- */
+/* ---------- Panes: view tabs along the bottom, like SnapGene ---------- */
+
+/* OVE sizes the view from the pane height minus the tab strip, so reordering keeps the fit. */
+.ve-panel .tg-reflex-element-inner { display: flex; flex-direction: column-reverse; }
+.ve-panel .tg-reflex-element-inner > :not(.ve-draggable-tabs) { flex: 0 0 auto; }
 
 .ve-draggable-tabs,
 .bp3-dark .veEditor .ve-draggable-tabs {
-  border-bottom: 1px solid var(--ove-border) !important;
-  color: var(--ove-text-muted) !important;
+  box-sizing: border-box;
+  align-items: flex-start;
+  flex: 0 0 auto;
+  padding-left: 6px !important;
+  border-top: 1px solid var(--ove-border-strong);
+  border-bottom: 0 !important;
+  background: var(--ove-tab-strip);
+  color: var(--ove-text) !important;
 }
-.ve-draggable-tabs [class*="veTab"] { font-size: 13px; transition: color .12s ease; }
-.ve-draggable-tabs [class*="veTab"]:hover { color: var(--ove-text); }
+.ve-draggable-tabs > div { font-size: 12px !important; }
+.ve-draggable-tabs [class*="veTab"],
+.bp3-dark .ve-draggable-tabs [class*="veTab"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  box-sizing: border-box;
+  height: 25px;
+  margin: -1px 1px 0 0;
+  padding: 0 12px 0 10px !important;
+  border: 1px solid var(--ove-border-strong) !important;
+  border-top-color: var(--ove-border-strong) !important;
+  border-radius: 0 0 var(--ove-radius) var(--ove-radius);
+  background: var(--ove-tab-bg);
+  color: var(--ove-text-muted) !important;
+  white-space: nowrap;
+}
+.ve-draggable-tabs [class*="veTab"]:hover { background: var(--ove-tab-hover); color: var(--ove-text) !important; }
 .veTabActive,
 .bp3-dark .veTabActive {
-  border-bottom-color: var(--ove-accent) !important;
-  color: var(--ove-accent-text) !important;
+  height: 27px !important;
+  border-top-color: var(--ove-bg) !important;
+  background: var(--ove-bg) !important;
+  color: var(--ove-text) !important;
+  font-weight: 600;
 }
 .ve-draggable-tabs.is-dragging-over,
 .bp3-dark .veEditor .ve-draggable-tabs.is-dragging-over { background: var(--ove-accent-soft); }
 
+/* Tab icons drawn with masks so they follow the text colour. */
+.ve-draggable-tabs [class*="veTab"]::before {
+  content: "";
+  flex: 0 0 auto;
+  width: 13px;
+  height: 13px;
+  background: currentColor;
+  -webkit-mask: var(--tab-icon, none) center / contain no-repeat;
+  mask: var(--tab-icon, none) center / contain no-repeat;
+}
+.ve-draggable-tabs .veTabActive::before { background: var(--ove-accent); }
+.ve-draggable-tabs [class*="veTab"] {
+  --tab-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect x='2' y='2' width='12' height='12' rx='1.5' fill='none' stroke='black' stroke-width='2'/%3E%3C/svg%3E");
+}
+.ve-draggable-tabs .veTabCircularMap {
+  --tab-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='5.5' fill='none' stroke='black' stroke-width='2.4'/%3E%3C/svg%3E");
+}
+.ve-draggable-tabs .veTabLinearMap {
+  --tab-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M1 8h11' stroke='black' stroke-width='2.4'/%3E%3Cpath d='M10 3.5 15 8l-5 4.5z'/%3E%3C/svg%3E");
+}
+.ve-draggable-tabs .veTabSequenceMap {
+  --tab-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M1 3h14M1 6.5h14M1 10h14M1 13.5h9' stroke='black' stroke-width='1.8'/%3E%3C/svg%3E");
+}
+.ve-draggable-tabs .veTabProperties {
+  --tab-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M5 3.5h10M5 8h10M5 12.5h10' stroke='black' stroke-width='1.8'/%3E%3Ccircle cx='2' cy='3.5' r='1.4'/%3E%3Ccircle cx='2' cy='8' r='1.4'/%3E%3Ccircle cx='2' cy='12.5' r='1.4'/%3E%3C/svg%3E");
+}
+.ve-draggable-tabs [class*="veTab"][class*="Alignment"],
+.ve-draggable-tabs [class*="veTab"][class*="alignment"] {
+  --tab-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M1 3h14M1 8h10M1 13h13' stroke='black' stroke-width='2.4' stroke-dasharray='3 1'/%3E%3C/svg%3E");
+}
+
 .reflex-layout.vertical > .reflex-splitter,
 .bp3-dark .reflex-layout.vertical > .reflex-splitter {
-  border-color: var(--ove-bg);
-  background: var(--ove-border);
+  width: 5px !important;
+  border-color: var(--ove-border-strong) !important;
+  border-style: solid;
+  border-width: 0 1px !important;
+  background: var(--ove-chrome);
 }
 .reflex-layout.horizontal > .reflex-splitter,
 .bp3-dark .reflex-layout.horizontal > .reflex-splitter {
-  border-color: var(--ove-bg);
-  background: var(--ove-border);
+  height: 5px !important;
+  border-color: var(--ove-border-strong) !important;
+  border-style: solid;
+  border-width: 1px 0 !important;
+  background: var(--ove-chrome);
 }
 .reflex-layout > .reflex-splitter:hover,
 .reflex-layout > .reflex-splitter.active,
 .bp3-dark .reflex-layout > .reflex-splitter:hover,
-.bp3-dark .reflex-layout > .reflex-splitter.active { background: var(--ove-accent); transition: background-color .2s ease; }
+.bp3-dark .reflex-layout > .reflex-splitter.active { background: var(--ove-hover); }
 
 .veStatusBar,
 .bp3-dark .veStatusBar {
-  border-top: 1px solid var(--ove-border);
-  background: var(--ove-chrome);
-  color: var(--ove-text-muted);
+  border-top: 1px solid var(--ove-border-strong);
+  background: linear-gradient(var(--ove-chrome-top), var(--ove-chrome-bottom));
+  color: var(--ove-text);
   font-size: 12px;
 }
-.veStatusBarSpacer { background: var(--ove-border); }
+.veStatusBarSpacer { background: var(--ove-border-strong); }
 .veStatusBar .bp3-html-select select,
-.veStatusBar .bp3-html-select .bp3-icon { color: var(--ove-text-muted); }
-.veStatusBar .bp3-button.bp3-minimal { color: var(--ove-accent-text); }
+.veStatusBar .bp3-html-select .bp3-icon { color: var(--ove-text); }
+.veStatusBar .bp3-button.bp3-minimal { color: var(--ove-accent-text) !important; }
 
+.veFindBar,
 .bp3-dark .veFindBar {
-  border: 1px solid var(--ove-border) !important;
-  background: var(--ove-surface-raised) !important;
+  border: 1px solid var(--ove-border-strong) !important;
+  border-radius: var(--ove-radius) !important;
+  background: var(--ove-chrome) !important;
+  box-shadow: var(--ove-shadow-lg) !important;
 }
+
+/* ---------- Map and sequence views ---------- */
+
+/* Rotate and zoom sliders over the circular map: neutral controls instead of bright blue. */
+.ove-slider .bp3-icon.bp3-intent-primary,
+.bp3-dark .ove-slider .bp3-icon.bp3-intent-primary { color: var(--ove-text-muted); }
+.ove-slider .bp3-icon.bp3-intent-primary:hover { color: var(--ove-text); }
+
+/* SnapGene labels its maps in a proportional sans-serif face; sequence letters stay monospaced. */
+.veCircularView text.veLabelText,
+.veLinearView text.veLabelText,
+.veRowView text.veLabelText,
+.veCircularView text.veCircularViewInternalLabelText {
+  font-family: var(--ove-map-font) !important;
+}
+.veCircularView text.veCircularViewLabelText.veFeature,
+.veCircularView text.veCircularViewLabelText.vePrimer,
+.veCircularView text.veCircularViewLabelText.vePart,
+.veLinearView text.veLabelText.veFeature,
+.veLinearView text.veLabelText.vePrimer,
+.veLinearView text.veLabelText.vePart { fill: var(--ove-map-label) !important; }
+/* Enzyme names in plain dark text, as SnapGene draws restriction sites. */
+.veCircularView text.veCutsite,
+.veLinearView text.veCutsite,
+.veRowView .veCutsiteLabel,
+.veRowView text.veCutsite {
+  fill: var(--ove-map-enzyme) !important;
+  color: var(--ove-map-enzyme) !important;
+  font-family: var(--ove-map-font) !important;
+  font-style: normal !important;
+}
+.veRowView .veCutsiteLabel { font-size: 11px; }
 
 /* ---------- Blueprint components rendered by OVE ---------- */
 
 .bp3-popover,
 .bp3-dark .bp3-popover,
-.bp3-popover.bp3-dark { border-radius: var(--ove-radius); box-shadow: var(--ove-shadow-lg); }
+.bp3-popover.bp3-dark { border-radius: var(--ove-radius-sm); box-shadow: var(--ove-shadow-lg); }
 .bp3-popover .bp3-popover-content,
 .bp3-dark .bp3-popover .bp3-popover-content,
 .bp3-popover.bp3-dark .bp3-popover-content {
-  border-radius: var(--ove-radius);
+  border-radius: var(--ove-radius-sm);
   background: var(--ove-surface-raised);
   color: var(--ove-text);
 }
@@ -271,16 +507,24 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .bp3-popover .bp3-popover-arrow-border,
 .bp3-dark .bp3-popover .bp3-popover-arrow-border { fill: var(--ove-border-strong); fill-opacity: 1; }
 
+/* Drop-down menus: flat white list, light-blue row highlight, as on classic desktop apps. */
 .bp3-menu,
 .bp3-dark .bp3-menu {
-  padding: 5px;
-  border-radius: var(--ove-radius);
+  min-width: 200px;
+  padding: 3px;
+  border-radius: var(--ove-radius-sm);
   background: var(--ove-surface-raised);
   color: var(--ove-text);
   font-size: 13px;
 }
 .bp3-menu .bp3-menu-item,
-.bp3-dark .bp3-menu .bp3-menu-item { padding: 5px 9px; border-radius: 5px; color: var(--ove-text); }
+.bp3-dark .bp3-menu .bp3-menu-item {
+  padding: 3px 10px 3px 8px;
+  border: 1px solid transparent;
+  border-radius: 2px;
+  color: var(--ove-text);
+  line-height: 18px;
+}
 .bp3-menu .bp3-menu-item .bp3-icon,
 .bp3-menu .bp3-menu-item-label,
 .bp3-dark .bp3-menu .bp3-menu-item .bp3-icon,
@@ -291,39 +535,43 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .bp3-dark .bp3-menu .bp3-menu-item:not(.bp3-disabled):hover,
 .bp3-dark .bp3-menu .bp3-submenu .bp3-popover-target.bp3-popover-open > .bp3-menu-item:not(.bp3-disabled),
 .bp3-dark .bp3-menu .bp3-menu-item.bp3-active {
-  background: var(--ove-accent);
-  color: var(--ove-on-accent);
+  border-color: var(--ove-menu-hover-border);
+  background: var(--ove-menu-hover);
+  color: var(--ove-text);
 }
 .bp3-menu .bp3-menu-item:not(.bp3-disabled):hover :is(.bp3-icon, .bp3-menu-item-label),
 .bp3-menu .bp3-submenu .bp3-popover-open > .bp3-menu-item :is(.bp3-icon, .bp3-menu-item-label),
-.bp3-menu .bp3-menu-item.bp3-active :is(.bp3-icon, .bp3-menu-item-label) { color: inherit; }
+.bp3-menu .bp3-menu-item.bp3-active :is(.bp3-icon, .bp3-menu-item-label) { color: var(--ove-text); }
 .bp3-menu .bp3-menu-item.bp3-disabled,
 .bp3-dark .bp3-menu .bp3-menu-item.bp3-disabled,
 .bp3-menu .bp3-menu-item.bp3-disabled .bp3-icon { color: var(--ove-text-faint) !important; }
 .bp3-menu-divider,
-.bp3-dark .bp3-menu-divider { margin: 5px 4px; border-top-color: var(--ove-border); }
+.bp3-dark .bp3-menu-divider { margin: 3px 6px; border-top-color: var(--ove-border); }
 .bp3-menu-header,
 .bp3-dark .bp3-menu-header { border-top-color: var(--ove-border); }
 .bp3-menu-header > h6,
 .bp3-dark .bp3-menu-header > h6 { color: var(--ove-text-muted); font-size: 12px; font-weight: 600; }
 
+/* Tooltips: the pale-yellow hint box of classic desktop applications. */
 .bp3-tooltip .bp3-popover-content,
 .bp3-dark .bp3-tooltip .bp3-popover-content,
 .bp3-tooltip.bp3-dark .bp3-popover-content {
-  padding: 5px 9px;
-  border-radius: var(--ove-radius-sm);
+  padding: 3px 7px;
+  border: 1px solid var(--ove-tooltip-border);
+  border-radius: 2px;
   background: var(--ove-tooltip-bg);
   color: var(--ove-tooltip-text);
   font-size: 12px;
 }
-.bp3-tooltip .bp3-popover-arrow-fill,
-.bp3-dark .bp3-tooltip .bp3-popover-arrow-fill { fill: var(--ove-tooltip-bg); }
+.bp3-tooltip .bp3-popover-arrow,
+.bp3-dark .bp3-tooltip .bp3-popover-arrow { display: none; }
 .bp3-tooltip,
-.bp3-dark .bp3-tooltip { box-shadow: var(--ove-shadow-lg); }
+.bp3-dark .bp3-tooltip { box-shadow: 0 2px 5px rgba(0, 0, 0, .2); }
 
 .bp3-dialog,
 .bp3-dark .bp3-dialog,
 .bp3-dialog.bp3-dark {
+  border: 1px solid var(--ove-border-strong);
   border-radius: var(--ove-radius-lg);
   background: var(--ove-surface-sunken);
   color: var(--ove-text);
@@ -331,20 +579,22 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 }
 .bp3-dialog-header,
 .bp3-dark .bp3-dialog-header {
+  min-height: 34px;
   border-radius: var(--ove-radius-lg) var(--ove-radius-lg) 0 0;
-  background: var(--ove-surface);
-  box-shadow: 0 1px 0 var(--ove-border);
+  background: linear-gradient(var(--ove-chrome-top), var(--ove-chrome-bottom));
+  box-shadow: 0 1px 0 var(--ove-border-strong);
 }
 .bp3-dialog-header .bp3-heading,
-.bp3-dark .bp3-dialog-header .bp3-heading { color: var(--ove-text); font-size: 15px; }
-.bp3-overlay-backdrop { background-color: rgba(15, 23, 42, .35); }
+.bp3-dark .bp3-dialog-header .bp3-heading { color: var(--ove-text); font-size: 13px; font-weight: 600; }
+.bp3-overlay-backdrop { background-color: rgba(0, 0, 0, .25); }
 
 .bp3-input,
 .bp3-dark .bp3-input {
-  border-radius: var(--ove-radius-sm);
+  height: 26px;
+  border-radius: 2px;
   background: var(--ove-input-bg);
   color: var(--ove-text);
-  box-shadow: inset 0 0 0 1px var(--ove-border-strong);
+  box-shadow: inset 0 0 0 1px var(--ove-border-strong), inset 0 1px 2px rgba(0, 0, 0, .08);
 }
 .bp3-input:focus,
 .bp3-input.bp3-active,
@@ -354,25 +604,25 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .bp3-input::placeholder,
 .bp3-dark .bp3-input::placeholder { color: var(--ove-text-faint); }
 
+/* Push buttons: light gradient with a grey border, like native desktop buttons. */
 .bp3-button:not(.bp3-minimal):not([class*="bp3-intent-"]),
 .bp3-dark .bp3-button:not(.bp3-minimal):not([class*="bp3-intent-"]) {
   border-radius: var(--ove-radius-sm);
-  background: var(--ove-surface);
-  background-image: none;
+  background: linear-gradient(var(--ove-button-top), var(--ove-button-bottom));
   color: var(--ove-text);
   box-shadow: inset 0 0 0 1px var(--ove-border-strong), var(--ove-shadow-sm);
 }
 .bp3-button:not(.bp3-minimal):not([class*="bp3-intent-"]):not(:disabled):hover,
 .bp3-dark .bp3-button:not(.bp3-minimal):not([class*="bp3-intent-"]):not(:disabled):hover {
-  background: var(--ove-chrome);
+  background: var(--ove-hover);
+  box-shadow: inset 0 0 0 1px var(--ove-hover-border);
 }
 .bp3-button.bp3-intent-primary:not(.bp3-minimal),
 .bp3-dark .bp3-button.bp3-intent-primary:not(.bp3-minimal) {
   border-radius: var(--ove-radius-sm);
-  background: var(--ove-accent);
-  background-image: none;
+  background: linear-gradient(#4a8be3, var(--ove-accent));
   color: var(--ove-on-accent);
-  box-shadow: none;
+  box-shadow: inset 0 0 0 1px var(--ove-accent-hover);
 }
 .bp3-button.bp3-intent-primary:not(.bp3-minimal):not(:disabled):hover,
 .bp3-dark .bp3-button.bp3-intent-primary:not(.bp3-minimal):not(:disabled):hover { background: var(--ove-accent-hover); }
@@ -383,24 +633,49 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .bp3-button.bp3-minimal:hover,
 .bp3-dark .bp3-button.bp3-minimal:hover { background: var(--ove-hover); }
 
-.bp3-tab,
-.bp3-dark .bp3-tab { color: var(--ove-text-muted); font-size: 13px; }
-.bp3-tab:not([aria-disabled="true"]):hover,
-.bp3-dark .bp3-tab:not([aria-disabled="true"]):hover { color: var(--ove-text); }
-.bp3-tab[aria-selected="true"],
-.bp3-dark .bp3-tab[aria-selected="true"] { color: var(--ove-accent-text); box-shadow: none; }
-.bp3-tab-indicator-wrapper .bp3-tab-indicator,
-.bp3-dark .bp3-tab-indicator-wrapper .bp3-tab-indicator { height: 2px; border-radius: 2px; background: var(--ove-accent); }
+/* Tabs inside Properties and dialogs: bordered tabs sitting on a rule. */
 .bp3-tab-list,
-.ve-propertiesPanel .bp3-tab-list { border-bottom: 1px solid var(--ove-border); }
+.ve-propertiesPanel .bp3-tab-list {
+  gap: 2px;
+  padding: 4px 6px 0;
+  border-bottom: 1px solid var(--ove-border-strong);
+  background: var(--ove-chrome);
+}
+.bp3-tab-list > *:not(:last-child) { margin-right: 0; }
+.bp3-tab,
+.bp3-dark .bp3-tab {
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-bottom: 0;
+  border-radius: var(--ove-radius) var(--ove-radius) 0 0;
+  color: var(--ove-text-muted);
+  font-size: 12px;
+  line-height: 26px;
+}
+.bp3-tab:not([aria-disabled="true"]):hover,
+.bp3-dark .bp3-tab:not([aria-disabled="true"]):hover { background: var(--ove-tab-hover); color: var(--ove-text); }
+.bp3-tab[aria-selected="true"],
+.bp3-dark .bp3-tab[aria-selected="true"] {
+  margin-bottom: -1px;
+  border-color: var(--ove-border-strong);
+  background: var(--ove-bg);
+  color: var(--ove-text);
+  font-weight: 600;
+  box-shadow: none;
+}
+.bp3-tab-indicator-wrapper,
+.bp3-dark .bp3-tab-indicator-wrapper { display: none; }
 .bp3-tab .bp3-tag,
 .bp3-dark .bp3-tab .bp3-tag {
-  min-width: 18px;
-  border-radius: 999px;
+  min-width: 16px;
+  min-height: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
   background: var(--ove-chip-bg);
   color: var(--ove-text-muted);
-  font-size: 11px;
+  font-size: 10px;
   font-weight: 600;
+  line-height: 16px;
   text-align: center;
 }
 .bp3-tab[aria-selected="true"] .bp3-tag {
@@ -414,7 +689,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .bp3-dark .bp3-html-select.bp3-minimal select { color: var(--ove-text); }
 
 .bp3-slider-track,
-.bp3-dark .bp3-slider-track { border-radius: 999px; }
+.bp3-dark .bp3-slider-track { border-radius: 2px; }
 .bp3-slider-progress,
 .bp3-dark .bp3-slider-progress { background: var(--ove-border-strong); }
 .bp3-slider-progress.bp3-intent-primary,
@@ -422,12 +697,11 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .bp3-slider-handle,
 .bp3-dark .bp3-slider-handle {
   border-radius: 50%;
-  background: var(--ove-surface-raised);
-  background-image: none;
-  box-shadow: 0 0 0 1px var(--ove-border-strong), 0 1px 3px rgba(0, 0, 0, .18);
+  background: linear-gradient(var(--ove-button-top), var(--ove-button-bottom));
+  box-shadow: 0 0 0 1px var(--ove-border-strong), 0 1px 2px rgba(0, 0, 0, .2);
 }
 .bp3-slider-handle:hover,
-.bp3-dark .bp3-slider-handle:hover { box-shadow: 0 0 0 1px var(--ove-accent), 0 1px 3px rgba(0, 0, 0, .2); }
+.bp3-dark .bp3-slider-handle:hover { box-shadow: 0 0 0 1px var(--ove-accent), 0 1px 2px rgba(0, 0, 0, .2); }
 
 .bp3-control input:checked ~ .bp3-control-indicator,
 .bp3-dark .bp3-control input:checked ~ .bp3-control-indicator {
@@ -435,23 +709,24 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   background-image: none;
 }
 
-/* Data tables in the Properties panel and dialogs (react-table via @teselagen/ui). */
+/* Data tables in the Properties panel and dialogs (react-table via @teselagen/ui): grid lines and a grey header like SnapGene's feature list. */
 .ReactTable,
 .bp3-dark .ReactTable {
-  border: 1px solid var(--ove-border);
-  border-radius: var(--ove-radius);
+  border: 1px solid var(--ove-border-strong);
+  border-radius: 0;
   overflow: hidden;
   background: var(--ove-surface) !important;
   color: var(--ove-text) !important;
+  font-size: 12px;
 }
 .ReactTable .rt-thead,
 .bp3-dark .ReactTable .rt-thead {
-  border-bottom: 1px solid var(--ove-border);
-  background: var(--ove-chrome);
+  border-bottom: 1px solid var(--ove-border-strong);
+  background: linear-gradient(var(--ove-chrome-top), var(--ove-chrome-bottom));
 }
 .ReactTable .rt-thead.-header,
 .bp3-dark .ReactTable .rt-thead.-header {
-  color: var(--ove-text-muted) !important;
+  color: var(--ove-text) !important;
   font-size: 12px;
   font-weight: 600;
 }
@@ -462,8 +737,10 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .ReactTable .rt-tbody .rt-td,
 .bp3-dark .ReactTable .rt-tbody .rt-td,
 .bp3-dark .tg-react-table-name { color: var(--ove-text) !important; }
+.ReactTable .rt-tbody .rt-td { border-right-color: var(--ove-border) !important; }
 .ReactTable.ReactTable .rt-tbody .rt-tr-group,
 .bp3-dark .ReactTable.ReactTable .rt-tbody .rt-tr-group { border-bottom-color: var(--ove-border); }
+.ReactTable .rt-tbody .rt-tr-group:nth-child(even) { background: var(--ove-group-bg); }
 .ReactTable .rt-tbody .rt-tr-group:hover { background: var(--ove-hover); }
 .ReactTable .rt-tr-group.selected,
 .bp3-dark .ReactTable .rt-tr-group.selected { background: var(--ove-accent-soft) !important; }
@@ -475,17 +752,18 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .bp3-toast,
 .bp3-dark .bp3-toast { border-radius: var(--ove-radius); box-shadow: var(--ove-shadow-lg); }
 
-/* ---------- Desktop tool panels ---------- */
+/* ---------- Desktop tool panels: laid out like a desktop dialog with group boxes ---------- */
 
 .toolPanel {
   position: fixed;
-  inset: 37px 0 0;
+  /* Below the menu bar, covering toolbar and panes. */
+  inset: 27px 0 0;
   z-index: 99990;
   display: flex;
   flex-direction: column;
   background: var(--ove-surface-sunken);
   color: var(--ove-text);
-  font-size: 14px;
+  font-size: 13px;
 }
 
 .toolPanel__header {
@@ -493,41 +771,49 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding: 10px 20px;
+  padding: 7px 14px;
   border-top: 1px solid var(--ove-border);
-  border-bottom: 1px solid var(--ove-border);
-  background: var(--ove-bg);
+  border-bottom: 1px solid var(--ove-border-strong);
+  background: linear-gradient(var(--ove-chrome-top), var(--ove-chrome-bottom));
 }
-.toolPanel__header h1 { margin: 0; font-size: 16px; font-weight: 600; letter-spacing: -.01em; }
+.toolPanel__header h1 { margin: 0; font-size: 14px; font-weight: 600; }
 
 /* Shared button style for tool panels and the update notification. */
 .toolPanel button,
 #notification button:not(.notification__close) {
-  min-height: 32px;
+  min-height: 26px;
   padding: 0 14px;
   border: 1px solid var(--ove-border-strong);
   border-radius: var(--ove-radius-sm);
-  background: var(--ove-surface);
+  background: linear-gradient(var(--ove-button-top), var(--ove-button-bottom));
   color: var(--ove-text);
   font-size: 13px;
-  font-weight: 500;
+  font-weight: 400;
   box-shadow: var(--ove-shadow-sm);
   cursor: pointer;
-  transition: background-color .12s ease, border-color .12s ease;
 }
 .toolPanel button:not(:disabled):hover,
-#notification button:not(.notification__close):hover { background: var(--ove-chrome); }
-.toolPanel button:not(:disabled):active { background: var(--ove-pressed); }
+#notification button:not(.notification__close):hover {
+  border-color: var(--ove-hover-border);
+  background: var(--ove-hover);
+}
+.toolPanel button:not(:disabled):active {
+  border-color: var(--ove-pressed-border);
+  background: var(--ove-pressed);
+}
 .toolPanel button:disabled { cursor: default; opacity: .5; }
 .toolPanel .toolPanel__primary,
 #notification .toolPanel__primary {
-  border-color: transparent;
-  background: var(--ove-accent);
+  border-color: var(--ove-accent-hover);
+  background: linear-gradient(#4a8be3, var(--ove-accent));
   color: var(--ove-on-accent);
   font-weight: 600;
 }
 .toolPanel .toolPanel__primary:not(:disabled):hover,
-#notification .toolPanel__primary:hover { background: var(--ove-accent-hover); }
+#notification .toolPanel__primary:hover {
+  border-color: var(--ove-accent-hover);
+  background: var(--ove-accent-hover);
+}
 
 /* The body is the scroll container, so its scrollbar sits at the window edge. */
 .toolPanel__body,
@@ -535,11 +821,11 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   --tool-panel-width: 1180px;
   display: grid;
   flex: 1;
-  gap: 16px;
+  gap: 12px;
   align-content: start;
   box-sizing: border-box;
   min-height: 0;
-  padding: 20px max(20px, calc((100% - var(--tool-panel-width)) / 2));
+  padding: 16px max(16px, calc((100% - var(--tool-panel-width)) / 2));
   overflow: auto;
 }
 .toolPanel__body--narrow { --tool-panel-width: 880px; }
@@ -550,28 +836,32 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .primerDesignResult,
 .primerDesignEmptyResult {
   box-sizing: border-box;
-  padding: 16px 18px;
-  border: 1px solid var(--ove-border);
-  border-radius: var(--ove-radius-lg);
-  background: var(--ove-surface);
-  box-shadow: var(--ove-shadow-sm);
+  padding: 12px 14px;
+  border: 1px solid var(--ove-border-strong);
+  border-radius: var(--ove-radius);
+  background: var(--ove-group-bg);
 }
 .toolCard h2,
-.primerDesignSection h2 { margin: 0; font-size: 14px; font-weight: 600; }
-.toolCard__help { margin: 6px 0 0; color: var(--ove-text-muted); font-size: 13px; line-height: 1.5; }
-.toolPanel__actions { display: flex; align-items: center; gap: 12px; }
-.toolStatus, .primerDesignStatus { color: var(--ove-text-muted); font-size: 13px; }
+.primerDesignSection h2 {
+  margin: 0;
+  color: var(--ove-text);
+  font-size: 12px;
+  font-weight: 700;
+}
+.toolCard__help { margin: 4px 0 0; color: var(--ove-text-muted); font-size: 12px; line-height: 1.45; }
+.toolPanel__actions { display: flex; align-items: center; gap: 10px; }
+.toolStatus, .primerDesignStatus { color: var(--ove-text-muted); font-size: 12px; }
 .toolStatus--error, .primerDesignStatus--error { color: var(--ove-danger); }
 
 .toolPanel :is(input:not([type="radio"]):not([type="checkbox"]), textarea, select) {
   box-sizing: border-box;
   width: 100%;
   border: 1px solid var(--ove-border-strong);
-  border-radius: var(--ove-radius-sm);
+  border-radius: 2px;
   background: var(--ove-input-bg);
   color: var(--ove-text);
   font-weight: 400;
-  transition: border-color .12s ease, box-shadow .12s ease;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, .07);
 }
 .toolPanel :is(input:not([type="radio"]):not([type="checkbox"]), textarea, select):focus {
   border-color: var(--ove-accent);
@@ -580,28 +870,28 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 }
 .toolPanel input[type="radio"],
 .toolPanel input[type="checkbox"] { margin: 0; accent-color: var(--ove-accent); }
-.toolPanel textarea { padding: 10px 12px; font-family: var(--ove-mono); font-size: 12.5px; line-height: 1.5; resize: vertical; }
+.toolPanel textarea { padding: 8px 10px; font-family: var(--ove-mono); font-size: 12px; line-height: 1.5; resize: vertical; }
 
-.toolChoices { display: grid; gap: 10px; margin-top: 14px; font-size: 13px; }
+.toolChoices { display: grid; gap: 8px; margin-top: 10px; font-size: 13px; }
 .toolChoices label { display: flex; align-items: center; gap: 8px; }
 .toolChoices--row { display: flex; }
-.autoAnnotateCard { display: grid; gap: 12px; }
+.autoAnnotateCard { display: grid; gap: 10px; }
 .autoAnnotateCard textarea { min-height: 260px; }
-.annotationPreview { display: grid; gap: 7px; padding-left: 22px; }
+.annotationPreview { display: grid; gap: 6px; padding-left: 22px; }
 .annotationPreview li { display: grid; grid-template-columns: 1fr auto 80px; gap: 12px; }
 
-.primerDesignSection { display: grid; gap: 12px; align-content: start; }
+.primerDesignSection { display: grid; gap: 10px; align-content: start; }
 .primerDesignSection--sequence,
 .primerDesignSection--parameters,
 .primerDesignRunBar,
 .primerDesignResults { grid-column: 1 / -1; }
-.primerDesignField { display: flex; flex-direction: column; gap: 6px; color: var(--ove-text-muted); font-size: 12px; font-weight: 600; }
+.primerDesignField { display: flex; flex-direction: column; gap: 4px; color: var(--ove-text-muted); font-size: 12px; font-weight: 600; }
 .primerDesignField--wide { grid-column: 1 / -1; }
 .primerDesignField textarea { min-height: 180px; }
-.primerDesignField input, .alignmentList input { height: 34px; padding: 0 10px; font-size: 13px; }
+.primerDesignField input, .alignmentList input { height: 26px; padding: 0 8px; font-size: 13px; }
 .primerDesignActions,
 .primerDesignCoordinateRow,
-.primerDesignRunBar { display: flex; align-items: end; gap: 10px; flex-wrap: wrap; }
+.primerDesignRunBar { display: flex; align-items: end; gap: 8px; flex-wrap: wrap; }
 .primerDesignChoices { display: flex; gap: 16px; flex-wrap: wrap; font-size: 13px; }
 .primerDesignChoices label { display: inline-flex; align-items: center; gap: 6px; }
 .primerDesignTripleHeader,
@@ -611,13 +901,14 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   gap: 8px;
   align-items: center;
 }
-.primerDesignTripleHeader { color: var(--ove-text-muted); font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
-.primerDesignTriple span { font-size: 13px; font-weight: 600; }
-.primerDesignTriple input { height: 34px; padding: 0 8px; font-size: 13px; }
-.primerDesignStatus { min-height: 20px; }
-.primerDesignResults { display: grid; gap: 12px; }
-.primerDesignResult, .primerDesignEmptyResult { display: grid; gap: 10px; }
-.primerDesignEmptyResult { border-style: dashed; color: var(--ove-text-muted); box-shadow: none; text-align: center; }
+.primerDesignTripleHeader { color: var(--ove-text-muted); font-size: 11px; font-weight: 600; }
+.primerDesignTriple span { font-size: 13px; }
+.primerDesignTriple input { height: 26px; padding: 0 6px; font-size: 13px; }
+.primerDesignStatus { min-height: 18px; }
+.primerDesignResults { display: grid; gap: 10px; }
+.primerDesignResult, .primerDesignEmptyResult { display: grid; gap: 8px; }
+.primerDesignResult { background: var(--ove-surface); }
+.primerDesignEmptyResult { border-style: dashed; color: var(--ove-text-muted); text-align: center; }
 .primerDesignResult__summary,
 .primerDesignResult__primer {
   display: grid;
@@ -625,47 +916,50 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   gap: 10px;
   align-items: center;
 }
-.primerDesignResult__summary { grid-template-columns: 90px repeat(2, auto) 1fr; color: var(--ove-text-muted); font-size: 13px; }
+.primerDesignResult__summary { grid-template-columns: 90px repeat(2, auto) 1fr; color: var(--ove-text-muted); font-size: 12px; }
 .primerDesignResult__summary strong { color: var(--ove-text); }
 .primerDesignResult__primer span { font-size: 13px; font-weight: 600; }
 .primerDesignResult__primer small { color: var(--ove-text-muted); font-variant-numeric: tabular-nums; }
 .primerDesignResult__primer code {
-  min-height: 24px;
-  padding: 4px 8px;
+  min-height: 22px;
+  padding: 3px 6px;
   overflow-wrap: anywhere;
   border: 1px solid var(--ove-border);
-  border-radius: var(--ove-radius-sm);
+  border-radius: 2px;
   background: var(--ove-code-bg);
   font-family: var(--ove-mono);
-  font-size: 12.5px;
+  font-size: 12px;
 }
 
-.alignmentList, .historyList { display: grid; gap: 8px; margin: 14px 0; padding: 0; list-style: none; }
+.alignmentList, .historyList { display: grid; gap: 0; margin: 10px 0; padding: 0; list-style: none; border: 1px solid var(--ove-border-strong); background: var(--ove-surface); }
 .alignmentList li {
   display: grid;
-  grid-template-columns: 90px minmax(180px, 1fr) 100px auto;
+  grid-template-columns: 80px minmax(180px, 1fr) 100px auto;
   gap: 10px;
   align-items: center;
+  padding: 5px 8px;
+  border-top: 1px solid var(--ove-border);
   font-size: 13px;
 }
-.alignmentList__index { color: var(--ove-text-muted); font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
-.historyList { gap: 0; }
-.historyList li { display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 16px; padding: 10px 0; border-top: 1px solid var(--ove-border); }
-.historyList li div { display: grid; gap: 4px; }
-.historyList li div span, .historyEmpty { color: var(--ove-text-muted); font-size: 13px; }
+.alignmentList li:first-child, .historyList li:first-child { border-top: 0; }
+.alignmentList li:nth-child(even), .historyList li:nth-child(even) { background: var(--ove-group-bg); }
+.alignmentList__index { color: var(--ove-text-muted); font-size: 11px; font-weight: 600; }
+.historyList li { display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 16px; padding: 7px 10px; border-top: 1px solid var(--ove-border); }
+.historyList li div { display: grid; gap: 3px; }
+.historyList li div span, .historyEmpty { color: var(--ove-text-muted); font-size: 12px; }
 
 /* ---------- Update notification and app states ---------- */
 
 #notification {
   position: fixed;
-  bottom: 44px;
+  bottom: 40px;
   left: 16px;
   z-index: 100000;
   box-sizing: border-box;
   width: 280px;
-  padding: 14px 16px;
-  border: 1px solid var(--ove-border);
-  border-radius: var(--ove-radius-lg);
+  padding: 12px 14px;
+  border: 1px solid var(--ove-border-strong);
+  border-radius: var(--ove-radius);
   background: var(--ove-surface-raised);
   color: var(--ove-text);
   font-size: 13px;
@@ -675,13 +969,13 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 #notification.notification--error p { color: var(--ove-danger); }
 .notification__close {
   position: absolute;
-  top: 8px;
-  right: 8px;
-  width: 22px;
-  height: 22px;
+  top: 6px;
+  right: 6px;
+  width: 20px;
+  height: 20px;
   padding: 0;
   border: 0;
-  border-radius: var(--ove-radius-sm);
+  border-radius: 2px;
   background: transparent;
   color: var(--ove-text-muted);
   font-size: 16px;
@@ -691,15 +985,15 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .notification__close:hover { background: var(--ove-hover); color: var(--ove-text); }
 .notification__progress {
   width: 100%;
-  height: 6px;
+  height: 8px;
   overflow: hidden;
-  border: 0;
-  border-radius: 999px;
+  border: 1px solid var(--ove-border-strong);
+  border-radius: 2px;
   background: var(--ove-chip-bg);
   appearance: none;
 }
 .notification__progress::-webkit-progress-bar { background: var(--ove-chip-bg); }
-.notification__progress::-webkit-progress-value { border-radius: 999px; background: var(--ove-accent); }
+.notification__progress::-webkit-progress-value { background: var(--ove-accent); }
 
 .fatalError { box-sizing: border-box; max-width: 720px; margin: 10vh auto; padding: 24px; }
 .fatalError h1 { font-size: 20px; }

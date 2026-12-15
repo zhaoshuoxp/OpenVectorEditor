@@ -122,6 +122,10 @@ async function createWindow(launchContext: LaunchContext): Promise<BrowserWindow
     height: state.height,
     show: false,
     backgroundColor: currentWindowBackground(),
+    // macOS shows the application menu in the system menu bar. On Windows and Linux it would be
+    // drawn inside the window, right above the editor's own File/Edit/View menu bar, so it stays
+    // attached (its keyboard accelerators keep working) but is never shown.
+    autoHideMenuBar: false,
     webPreferences: {
       preload: path.join(__dirname, "../preload/preload.cjs"),
       contextIsolation: true,
@@ -132,6 +136,7 @@ async function createWindow(launchContext: LaunchContext): Promise<BrowserWindow
     }
   });
   state.manage(browserWindow);
+  if (process.platform !== "darwin") browserWindow.setMenuBarVisibility(false);
   const webContentsId = browserWindow.webContents.id;
   const record: WindowRecord = {
     browserWindow,
@@ -206,6 +211,11 @@ function registerIpcHandlers(): void {
   ipcMain.handle(IPC_CHANNELS.openFiles, async (event) => {
     const record = getRecord(event);
     await openFilesFromDialog(record.browserWindow);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.newWindow, async (event) => {
+    getRecord(event);
+    await createWindow({ document: { circular: true } });
   });
 
   ipcMain.handle(IPC_CHANNELS.saveDocument, async (event, input: unknown) => {
@@ -323,7 +333,9 @@ function configureAutoUpdater(): void {
     send({ state: "downloaded", version: info.version });
   });
   autoUpdater.on("error", (error) => send({ state: "error", message: error.message }));
-  if (app.isPackaged) void autoUpdater.checkForUpdatesAndNotify();
+  // Releases ship one DMG per Mac architecture and no updater ZIP, and unsigned Mac builds
+  // cannot install updates anyway, so macOS users update by downloading the new DMG.
+  if (app.isPackaged && process.platform !== "darwin") void autoUpdater.checkForUpdatesAndNotify();
 }
 
 async function updatePreferences(patch: Partial<AppPreferences>): Promise<AppPreferences> {

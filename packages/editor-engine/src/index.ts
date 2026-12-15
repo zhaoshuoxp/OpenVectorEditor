@@ -11,6 +11,8 @@ import type {
   SequenceSelection
 } from "@ove/contracts";
 export { getRangeSequence, normalizeDnaSequence } from "./sequence";
+import { ALIGNMENT_TYPE_LABELS, withAlignmentPanel, type PanelDefinition } from "./panels";
+export { withAlignmentPanel } from "./panels";
 
 export const AXIS_FONT_SCALE_VALUES = [33, 50, 75, 100, 125, 150, 200] as const;
 export type AxisFontScale = (typeof AXIS_FONT_SCALE_VALUES)[number];
@@ -27,6 +29,9 @@ export interface EditorMountOptions {
   axisFontScalePercent: AxisFontScale;
   onAxisFontScaleChange(percent: AxisFontScale): void;
   onOpenTool(tool: AuxiliaryTool): void;
+  /** Desktop file actions surfaced in the editor's File menu. */
+  onNewWindow?(): void;
+  onOpenFiles?(): void;
   onRename(name: string): void;
   onSave(
     mode: "save" | "saveAs",
@@ -97,6 +102,31 @@ function makeMenuFilter(options: EditorMountOptions) {
       ];
     }
     if (fileMenu?.submenu) {
+      const desktopItems: MenuItemDefinition[] = [];
+      if (options.onNewWindow) {
+        desktopItems.push({
+          oveElectronItem: "new-window",
+          text: "New Window",
+          hotkey: "mod+n",
+          shouldDismissPopover: true,
+          onClick: options.onNewWindow
+        });
+      }
+      if (options.onOpenFiles) {
+        desktopItems.push({
+          oveElectronItem: "open-files",
+          text: "Open…",
+          hotkey: "mod+o",
+          shouldDismissPopover: true,
+          onClick: options.onOpenFiles
+        });
+      }
+      // The filter may run again on a menu it already changed, so drop earlier insertions first.
+      const remaining = fileMenu.submenu.filter(
+        (item) => !isMenuItem(item) || !item.oveElectronItem
+      );
+      while (remaining[0] === "--") remaining.shift();
+      fileMenu.submenu = desktopItems.length ? [...desktopItems, "--", ...remaining] : remaining;
       const historyIndex = fileMenu.submenu.findIndex(
         (item) => isMenuItem(item) && item.cmd === "viewRevisionHistory"
       );
@@ -240,8 +270,13 @@ export class TeselagenOveAdapter implements EditorEngine {
       }
     });
 
+    let hasMounted = false;
     const updateDocument = (document: SequenceDocument, clearHistory = false): void => {
       currentOptions = { ...currentOptions, document };
+      // Panels are laid out once; later updates (save, restore, auto-annotate) keep the tabs
+      // the user arranged, including open alignment results.
+      const panelsShown = hasMounted ? undefined : buildPanelsShown(document);
+      hasMounted = true;
       instance.updateEditor({
         sequenceData: document,
         menuFilter: makeMenuFilter(currentOptions),
@@ -249,7 +284,7 @@ export class TeselagenOveAdapter implements EditorEngine {
         showCicularViewInternalLabels: true,
         annotationVisibility: { orfTranslations: false },
         readOnly: false,
-        panelsShown: buildPanelsShown(document),
+        ...(panelsShown ? { panelsShown } : {}),
         annotationsToSupport: {
           features: true,
           translations: true,
@@ -269,13 +304,18 @@ export class TeselagenOveAdapter implements EditorEngine {
       },
       getSelection: () => normalizeSelection(instance.getState()),
       updateDocument,
-      addAlignment: (alignment) => instance.addAlignment({
-        id: alignment.id,
-        name: alignment.name,
-        ...(alignment.pairwiseTracks?.length
-          ? { pairwiseAlignments: alignment.pairwiseTracks }
-          : { alignmentTracks: alignment.tracks })
-      }),
+      addAlignment: (alignment) => {
+        instance.addAlignment({
+          id: alignment.id,
+          name: alignment.name,
+          alignmentType: ALIGNMENT_TYPE_LABELS[alignment.mode],
+          ...(alignment.pairwiseTracks?.length
+            ? { pairwiseAlignments: alignment.pairwiseTracks }
+            : { alignmentTracks: alignment.tracks })
+        });
+        const state = instance.getState() as { panelsShown?: PanelDefinition[][] };
+        instance.updateEditor({ panelsShown: withAlignmentPanel(state.panelsShown, alignment) });
+      },
       setAxisFontScalePercent: (percent) => {
         currentOptions = { ...currentOptions, axisFontScalePercent: percent };
         instance.updateEditor({ menuFilter: makeMenuFilter(currentOptions) });

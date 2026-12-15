@@ -101,6 +101,35 @@ test("opens local alignment and local version history", async () => {
   await page.getByRole("region", { name: "Version History" }).getByRole("button", { name: "Close" }).click();
 });
 
+test("shows a finished alignment in its own editor tab", async () => {
+  await application.evaluate(({ dialog }, filePath) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [filePath] });
+  }, path.resolve("pA11990.gb"));
+  await toolbarButton("alignmentTool").click();
+  const panel = page.getByRole("region", { name: "Alignment" });
+  await panel.getByRole("button", { name: "Add Files…" }).click();
+  await expect(panel).toContainText("Added 1 sequence(s).");
+  await panel.getByRole("button", { name: "Create Alignment" }).click();
+  await expect(panel).toBeHidden({ timeout: 60_000 });
+
+  const alignmentTab = page.locator(".veTabActive").filter({ hasText: "pA11990 Alignment" });
+  await expect(alignmentTab).toBeVisible();
+  await expect(page.getByText("Multiple Sequence Alignment")).toBeVisible();
+  await alignmentTab.locator(".bp3-icon-small-cross").click();
+  await expect(alignmentTab).toBeHidden();
+});
+
+test("keeps the native menu bar out of the window on Windows and Linux", async () => {
+  const visible = await application.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()[0]!.isMenuBarVisible()
+  );
+  if (process.platform !== "darwin") expect(visible).toBe(false);
+  await page.locator(".veMenuBarContainer").getByRole("button", { name: "File" }).click();
+  await expect(page.locator(".bp3-menu-item").filter({ hasText: /^New Window/ })).toBeVisible();
+  await expect(page.locator(".bp3-menu-item").filter({ hasText: /^Open…/ })).toBeVisible();
+  await page.keyboard.press("Escape");
+});
+
 test("persists the theme choice and follows the system setting", async () => {
   const themeSwitch = page.getByRole("radiogroup", { name: "Theme" });
   const nativeThemeSource = () => application.evaluate(({ nativeTheme }) => nativeTheme.themeSource);

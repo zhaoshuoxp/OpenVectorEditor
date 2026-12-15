@@ -9,6 +9,7 @@ export default defineConfig({
     alias: {
       "@ove/contracts": path.join(rootDirectory, "packages/contracts/src/index.ts"),
       "@ove/editor-engine/sequence": path.join(rootDirectory, "packages/editor-engine/src/sequence.ts"),
+      "@ove/editor-engine/panels": path.join(rootDirectory, "packages/editor-engine/src/panels.ts"),
       "@ove/editor-engine": path.join(rootDirectory, "packages/editor-engine/src/index.ts")
     }
   },

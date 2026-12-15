@@ -168,6 +168,7 @@ export type UpdateStatus =
 export interface DesktopApi {
   getLaunchContext(): Promise<LaunchContext>;
   openFiles(): Promise<void>;
+  newWindow(): Promise<void>;
   saveDocument(request: SaveDocumentRequest): Promise<SaveDocumentResult>;
   designPrimers(request: PrimerDesignRequest): Promise<PrimerDesignResult>;
   cancelPrimerDesign(): Promise<void>;
