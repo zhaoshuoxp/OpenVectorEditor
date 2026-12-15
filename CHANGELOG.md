@@ -29,6 +29,7 @@
 - The built-in aligner (BioMSA) aligns DNA containing ambiguity codes such as B or R, and RNA containing N, instead of failing with "All sequences must be of same type"; the original letters are kept in the result. A reverse-complemented RNA read stays RNA.
 - An edit made immediately after saving is no longer missed by the unsaved-changes check, and a window that imported another sequence lets go of the file it was a copy of, so that file can be opened again.
 - A DNA FASTA file with an indented header line or with inosine (I) is no longer opened as a protein.
+- A FASTA file that mixes protein and DNA or RNA sequences is still opened as proteins, but now says how many of its sequences look like DNA or RNA and why they were read as proteins.
 - New windows are offset from the current one instead of covering it exactly, cancelling Save As no longer marks the document as saved, and temporary files are removed when a save fails.
 
 ## 2.3.0

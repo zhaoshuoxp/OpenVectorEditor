@@ -9,6 +9,7 @@ import {
   fileNameForSequence,
   isAnnotationOnlyFormat,
   looksLikeProteinFasta,
+  mixedFastaWarning,
   normalizeSequenceText,
   parseSequenceFile,
   parserFileName,
@@ -143,6 +144,19 @@ describe("sequence file parsing", () => {
     expect(looksLikeProteinFasta("  >example sequence FLEQ\nACGTACGT\n")).toBe(false);
     expect(looksLikeProteinFasta(">probe\nACGTIACGT\n")).toBe(false);
     expect(looksLikeProteinFasta(">pep\nMKKLI\n")).toBe(true);
+  });
+
+  it("says when DNA records were opened as proteins because the file also holds proteins", async () => {
+    const mixed = ">pep\nMSKGEELFTGVVPILVELDG\n>dna one\nATGGCTAGCAAAGGAGAAGAACTT\n>dna two\nacgtnnacgtacgt\n";
+    const { documents, warnings } = await parseSequenceFile(await writeFixture("mixed.fasta", mixed));
+    expect(documents).toHaveLength(3);
+    expect(documents.every(({ isProtein }) => isProtein === true)).toBe(true);
+    expect(warnings).toEqual([expect.stringMatching(/^2 of the 3 sequences in this file look like DNA or RNA/)]);
+    // Nothing to say about files of one kind, or about a peptide that happens to use nucleotide codes.
+    expect(mixedFastaWarning(">a\nMSKGEELF\n>b\nMKKLLPQE\n")).toBeUndefined();
+    expect(mixedFastaWarning(">a\nACGTACGT\n>b\nACGTNNRY\n")).toBeUndefined();
+    expect(mixedFastaWarning(">a\nMSKGEELF\n>b\nMASKVHRMASKVHR\n")).toBeUndefined();
+    expect((await parseSequenceFile(await writeFixture("p.fasta", ">p\nMSKGEELFTG\n"))).warnings).toEqual([]);
   });
 
   it("reports what the parser removed from a file that still opened", async () => {

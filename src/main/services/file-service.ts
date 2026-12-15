@@ -51,6 +51,22 @@ export function looksLikeProteinFasta(text: string): boolean {
 }
 
 /**
+ * A FASTA file is read with one alphabet. When it holds proteins, records that look like DNA
+ * or RNA are read as proteins too; this says so, because their letters then mean amino acids.
+ */
+export function mixedFastaWarning(text: string): string | undefined {
+  const records = text.split(/^[ \t]*>/m).slice(1).map((record) =>
+    record.split("\n").slice(1).filter((line) => !line.trim().startsWith(";")).join("").replace(/[^a-z]/gi, "")
+  ).filter(Boolean);
+  const nucleotide = records.filter((sequence) =>
+    /^[ACGTUNRYSWKMBDHV]+$/i.test(sequence) && sequence.replace(/[^ACGTUN]/gi, "").length / sequence.length > 0.7
+  ).length;
+  if (!nucleotide || nucleotide === records.length) return undefined;
+  return `${nucleotide} of the ${records.length} sequences in this file look like DNA or RNA, but the file also ` +
+    "holds protein sequences, so all of them were opened as proteins. Put them in separate files to open them as DNA.";
+}
+
+/**
  * Whether Save may write straight back to this file. SnapGene, AB1, GFF and other formats can
  * only be read, so writing GenBank text over them would destroy the original.
  */
@@ -141,9 +157,13 @@ export async function parseSequenceFile(filePath: string): Promise<ParsedSequenc
     const reason = results.flatMap((result) => result.messages ?? []).find(Boolean);
     throw new Error(`No sequence could be parsed from ${fileName}${reason ? `: ${reason}` : "."}`);
   }
+  const mixed = isProtein ? mixedFastaWarning(text) : undefined;
   return {
     documents: parsed.map((result) => result.parsedSequence!),
-    warnings: [...new Set(parsed.flatMap((result) => result.messages ?? []).filter(isWarning))]
+    warnings: [
+      ...new Set(parsed.flatMap((result) => result.messages ?? []).filter(isWarning)),
+      ...(mixed ? [mixed] : [])
+    ]
   };
 }
 
