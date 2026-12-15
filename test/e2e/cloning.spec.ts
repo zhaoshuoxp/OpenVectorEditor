@@ -163,6 +163,35 @@ test("builds a clone that keeps both sites and reads in frame", async () => {
   expect(pageErrors).toEqual([]);
 });
 
+test("warns when a cloning enzyme cuts the insert as well", async () => {
+  const { page } = await openWizard();
+  // The same insert with an XhoI site dropped into the middle of it.
+  await fillDigestAndInsert(page, `${INSERT.slice(0, 90)}CTCGAG${INSERT.slice(90)}`);
+
+  const warning = panel(page).getByTestId("insert-cut");
+  await expect(warning).toContainText("XhoI cuts inside the insert once (at 91)");
+  await expect(warning).toContainText("would cut the insert apart");
+  // Gibson does not digest the insert, so the same site reads differently there.
+  await panel(page).getByRole("button", { name: "Primers", exact: true }).click();
+  await panel(page).getByRole("radio", { name: /Gibson/ }).check();
+  await panel(page).getByRole("button", { name: "Insert", exact: true }).click();
+  await expect(warning).toContainText("Gibson assembly does not digest the insert");
+});
+
+test("suggests enzymes for checking the finished clone", async () => {
+  const { page } = await openWizard();
+  await fillDigestAndInsert(page, INSERT);
+  await panel(page).getByRole("button", { name: "Clone", exact: true }).click();
+
+  const digests = panel(page).getByTestId("diagnostic-digests");
+  const release = digests.locator("tbody tr").first();
+  await expect(release).toContainText("KpnI + XhoI");
+  await expect(release).toContainText(`${INSERT.length + 2}`);
+  await expect(release).toContainText("Cuts the insert back out");
+  await panel(page).getByRole("checkbox", { name: /Suggest enzymes/ }).uncheck();
+  await expect(digests).toBeHidden();
+});
+
 test("designs cloning primers with Primer3 and shows the tails", async () => {
   const { page } = await openWizard();
   await fillDigestAndInsert(page, INSERT);

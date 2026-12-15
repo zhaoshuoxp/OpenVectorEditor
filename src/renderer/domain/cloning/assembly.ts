@@ -13,7 +13,8 @@ import {
   rotateSequenceDataToPosition
 } from "@teselagen/sequence-utils";
 import type { SequenceAnnotation, SequenceDocument } from "@ove/contracts";
-import { cutBackbone, type Backbone, type CutSite } from "./digest";
+import { cutBackbone, cutsInInsert, describeInsertCuts, type Backbone, type CutSite } from "./digest";
+import { isMcsName } from "./mcs";
 
 export type CloningMethod = "ligation" | "gibson";
 
@@ -45,6 +46,8 @@ export interface CloneResult {
   /** The junction sequences, for showing what the ligation produced. */
   upstreamJunction: string;
   downstreamJunction: string;
+  /** Set when the insert could have gone in either way round, so the clone is one of two. */
+  orientationUnknown: boolean;
   warnings: string[];
 }
 
@@ -68,19 +71,28 @@ export function buildClone(request: CloneRequest): CloneResult {
     downstream: request.downstream
   });
   const singleCut = request.upstream.topSnip === request.downstream.topSnip;
+  const sameEnds = request.upstream.overhang === request.downstream.overhang;
+  // Gibson joins by the overlaps, which fix the direction however the vector was opened.
+  const orientationUnknown = request.method === "ligation" && (singleCut || sameEnds);
   if (singleCut) {
     warnings.push(
-      "A single cut leaves the insert free to go in either way round, and lets the vector close on itself. " +
-      "Treat the clone as one of the two orientations and screen the colonies."
+      request.method === "ligation"
+        ? "A single cut leaves the insert free to go in either way round, and lets the vector close on itself. " +
+          "Treat the clone as one of the two orientations and screen the colonies."
+        : "A single cut lets the vector close on itself; the overlaps still fix which way round the insert goes."
     );
   }
-  if (request.method === "ligation" && request.upstream.overhang === request.downstream.overhang) {
+  if (request.method === "ligation" && sameEnds && !singleCut) {
     warnings.push(
       request.upstream.overhangType === "blunt"
         ? "Both ends are blunt, so the insert can go in either way round."
         : "Both ends leave the same overhang, so the insert can go in either way round."
     );
   }
+  warnings.push(...describeInsertCuts(
+    cutsInInsert(request.insert, [request.upstream.enzyme, request.downstream.enzyme]),
+    request.method
+  ));
 
   const prefix = request.method === "ligation" ? backbone.upstreamRemnant : "";
   const suffix = request.method === "ligation" ? backbone.downstreamRemnant : "";
@@ -89,7 +101,12 @@ export function buildClone(request: CloneRequest): CloneResult {
   const insertEnd = insertStart + request.insert.length - 1;
 
   const rotated = rotateSequenceDataToPosition(
-    { ...request.vector, sequence: vectorSequence },
+    withoutDisruptedMcs(
+      { ...request.vector, sequence: vectorSequence },
+      request.upstream.topSnip,
+      request.downstream.topSnip,
+      warnings
+    ),
     backbone.rotation,
     {}
   ) as SequenceDocument;
@@ -119,8 +136,80 @@ export function buildClone(request: CloneRequest): CloneResult {
     insertEnd,
     upstreamJunction: junctionAround(sequence, insertStart),
     downstreamJunction: junctionAround(sequence, insertEnd + 1),
+    orientationUnknown,
     warnings
   };
+}
+
+/**
+ * Cloning into a polylinker destroys it: part of it leaves with the stuffer, and the insert
+ * takes its place. Carried into the clone, the annotation would label the insert as a cloning
+ * site, so it is dropped here. A polylinker the digest did not touch -- the second one of a
+ * dual-expression vector, say -- is left alone.
+ */
+function withoutDisruptedMcs(
+  vector: SequenceDocument,
+  upstreamSnip: number,
+  downstreamSnip: number,
+  warnings: string[]
+): SequenceDocument {
+  const length = (vector.sequence ?? "").length;
+  const dropped: string[] = [];
+  const keep = (annotation: SequenceAnnotation): boolean => {
+    if (!isMcsName(annotation.name)) return true;
+    const start = Number(annotation.start);
+    const end = Number(annotation.end);
+    if (!Number.isFinite(start) || !Number.isFinite(end)) return true;
+    if (!cloningDisturbs(start, end, upstreamSnip, downstreamSnip, length)) return true;
+    dropped.push(String(annotation.name));
+    return false;
+  };
+
+  const result: SequenceDocument = { ...vector };
+  for (const kind of ["features", "parts", "misc"] as const) {
+    const value = (vector as Record<string, unknown>)[kind];
+    if (Array.isArray(value)) {
+      (result as Record<string, unknown>)[kind] = (value as SequenceAnnotation[]).filter(keep);
+    } else if (value && typeof value === "object") {
+      (result as Record<string, unknown>)[kind] = Object.fromEntries(
+        Object.entries(value as Record<string, SequenceAnnotation>).filter(([, annotation]) => keep(annotation))
+      );
+    }
+  }
+  if (dropped.length) {
+    const names = [...new Set(dropped)];
+    warnings.push(
+      `${names.join(" and ")} ${names.length > 1 ? "were" : "was"} left out of the clone: the insert sits where ${names.length > 1 ? "they" : "it"} used to be, so ${names.length > 1 ? "they are" : "it is"} no longer a cloning site.`
+    );
+  }
+  return result;
+}
+
+/** Whether the digest cut through a span, or the insert landed inside it. */
+function cloningDisturbs(
+  start: number,
+  end: number,
+  from: number,
+  to: number,
+  length: number
+): boolean {
+  if (!length) return false;
+  if (from === to) return spansPoint(start, end, from, length) && start !== from;
+  // Two arcs of a circle meet when either holds an end of the other.
+  const inRemoved = (point: number): boolean =>
+    ((point - from + length) % length) < ((to - from + length) % length);
+  return (
+    spansPoint(start, end, from, length) ||
+    spansPoint(start, end, (to - 1 + length) % length, length) ||
+    inRemoved(start) ||
+    inRemoved(end)
+  );
+}
+
+function spansPoint(start: number, end: number, point: number, length: number): boolean {
+  const from = ((start % length) + length) % length;
+  const to = ((end % length) + length) % length;
+  return from <= to ? point >= from && point <= to : point >= from || point <= to;
 }
 
 function insertFeature(request: CloneRequest, offset: number, pieceLength: number): SequenceAnnotation {

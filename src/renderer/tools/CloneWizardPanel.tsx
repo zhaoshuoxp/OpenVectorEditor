@@ -9,17 +9,21 @@ import {
   cleanPastedSequence,
   cloningPrimer3Request,
   cutBackbone,
+  cutsInInsert,
+  describeInsertCuts,
   describeMcs,
   digestSequence,
   findMcsRegions,
   listEnzymes,
   mcsLabel,
   mcsRegionAt,
+  recommendDigests,
   reverseComplement,
   type CloneResult,
   type CloningMethod,
   type CloningPrimerSet,
   type CutSite,
+  type DiagnosticDigest,
   type EnzymeDigest,
   type McsRegion,
   type OrfCheck
@@ -118,6 +122,7 @@ export function CloneWizardPanel({ document, close, designPrimers, openClone }: 
   const [usePrimer3, setUsePrimer3] = useState(true);
   const [primers, setPrimers] = useState<CloningPrimerSet | null>(null);
   const [checkFrame, setCheckFrame] = useState(true);
+  const [suggestDigests, setSuggestDigests] = useState(true);
   const [cloneName, setCloneName] = useState("");
 
   const [busy, setBusy] = useState(false);
@@ -138,6 +143,15 @@ export function CloneWizardPanel({ document, close, designPrimers, openClone }: 
   const downstream = downstreamKey
     ? options.find(({ key }) => key === downstreamKey)?.site
     : upstream;
+
+  // The cloning enzymes may cut the insert as well, which decides whether the digest can be used.
+  const insertCuts = useMemo(
+    () => describeInsertCuts(
+      cutsInInsert(insert, [upstream?.enzyme, downstream?.enzyme].filter((name): name is string => Boolean(name))),
+      method
+    ),
+    [insert, upstream, downstream, method]
+  );
 
   // Choosing a site of an enzyme that cuts elsewhere too would not give one clean backbone.
   const multipleCuts = useMemo(() => {
@@ -194,6 +208,26 @@ export function CloneWizardPanel({ document, close, designPrimers, openClone }: 
   }, [document, vectorSequence, insert, insertName, cleaned.name, upstream, downstream, method, cloneName, primers]);
 
   const clone = preview && "clone" in preview ? preview.clone : null;
+  const cloneSequence = clone?.document.sequence ?? "";
+  const insertStart = clone?.insertStart ?? 0;
+  const insertEnd = clone?.insertEnd ?? 0;
+  const orientationUnknown = clone?.orientationUnknown ?? false;
+
+  // Screening enzymes are worth suggesting only for a clone that exists; the search digests the
+  // clone, the vector and, when the direction is in doubt, the clone the other way round.
+  const diagnostics = useMemo((): DiagnosticDigest[] => {
+    if (!suggestDigests || !cloneSequence) return [];
+    return recommendDigests({
+      clone: cloneSequence,
+      vector: vectorSequence,
+      insertStart,
+      insertEnd,
+      orientationUnknown,
+      ...(method === "ligation" && upstream && downstream
+        ? { releaseWith: [upstream.enzyme, downstream.enzyme] }
+        : {})
+    });
+  }, [suggestDigests, cloneSequence, vectorSequence, insertStart, insertEnd, orientationUnknown, method, upstream, downstream]);
   const frameCheck = useMemo((): OrfCheck | null => {
     if (!checkFrame || !clone) return null;
     return checkClonedOrf(clone.document.sequence ?? "", clone.insertStart, clone.insertEnd);
@@ -440,6 +474,9 @@ export function CloneWizardPanel({ document, close, designPrimers, openClone }: 
             {cleaned.warnings.map((warning) => (
               <p className="cloneWarning" key={warning}>{warning}</p>
             ))}
+            {insertCuts.map((warning) => (
+              <p className="cloneWarning" data-testid="insert-cut" key={warning}>{warning}</p>
+            ))}
           </section>
         )}
 
@@ -540,6 +577,7 @@ export function CloneWizardPanel({ document, close, designPrimers, openClone }: 
             </div>
             <div className="toolChoices">
               <label><input type="checkbox" checked={checkFrame} onChange={(event) => setCheckFrame(event.target.checked)} /> Check the reading frame and translation of the clone</label>
+              <label><input type="checkbox" checked={suggestDigests} onChange={(event) => setSuggestDigests(event.target.checked)} /> Suggest enzymes for checking the finished clone</label>
             </div>
             {preview && "error" in preview && <p className="toolStatus toolStatus--error">{preview.error}</p>}
             {clone && (
@@ -574,6 +612,34 @@ export function CloneWizardPanel({ document, close, designPrimers, openClone }: 
                 )}
               </div>
             )}
+            {suggestDigests && clone && (
+              <div className="cloneDiagnostics" data-testid="diagnostic-digests">
+                <h3>Verification digest</h3>
+                {diagnostics.length ? (
+                  <>
+                    <table className="cloneTable">
+                      <thead><tr><th>Digest</th><th>Clone</th><th>Parent vector</th><th>What it shows</th></tr></thead>
+                      <tbody>
+                        {diagnostics.map((digest) => (
+                          <tr key={digest.enzymes.join("+")}>
+                            <td>{digest.enzymes.join(" + ")}</td>
+                            <td>{fragmentList(digest.fragments)}</td>
+                            <td>{fragmentList(digest.vectorFragments)}</td>
+                            <td>{digest.tells}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                    <p className="toolCard__help">Fragment sizes in bp, largest first. Run the vector the clone was built from in the next lane.</p>
+                  </>
+                ) : (
+                  <p className="toolCard__help">
+                    No digest of this clone gives bands a gel would separate from the vector's own.
+                    Screen the colonies by PCR across a junction, or sequence them.
+                  </p>
+                )}
+              </div>
+            )}
             <div className="toolPanel__actions">
               <button className="toolPanel__primary" type="button" disabled={busy || !clone} onClick={() => void createClone()}>
                 {busy ? "Opening…" : "Create Clone"}
@@ -590,6 +656,10 @@ export function CloneWizardPanel({ document, close, designPrimers, openClone }: 
       </div>
     </section>
   );
+}
+
+function fragmentList(fragments: number[]): string {
+  return fragments.length ? fragments.join(" + ") : "uncut";
 }
 
 /** The polylinker's sites first, under their own heading, then everything else. */

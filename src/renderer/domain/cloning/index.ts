@@ -1,6 +1,8 @@
 export { cleanPastedSequence, type CleanedSequence, type PastedFormat } from "./paste";
 export {
   cutBackbone,
+  cutsInInsert,
+  describeInsertCuts,
   digestSequence,
   findEnzyme,
   isCommonEnzyme,
@@ -10,8 +12,16 @@ export {
   type Backbone,
   type CutSite,
   type Enzyme,
-  type EnzymeDigest
+  type EnzymeDigest,
+  type InsertCut
 } from "./digest";
+export {
+  fragmentsFrom,
+  recommendDigests,
+  type DiagnosticDigest,
+  type DiagnosticRequest,
+  type DigestPurpose
+} from "./diagnostic";
 export {
   buildClone,
   type CloneRequest,
@@ -35,6 +45,7 @@ export {
   describeMcs,
   findMcsRegions,
   isInsideMcs,
+  isMcsName,
   mcsLabel,
   mcsRegionAt,
   type McsRegion,

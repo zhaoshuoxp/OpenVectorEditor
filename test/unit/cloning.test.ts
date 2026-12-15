@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   annealingFromPrimer3,
@@ -8,13 +10,17 @@ import {
   cleanPastedSequence,
   cloningPrimer3Request,
   cutBackbone,
+  cutsInInsert,
+  describeInsertCuts,
   digestSequence,
   describeMcs,
   findEnzyme,
   findMcsRegions,
+  isCommonEnzyme,
   isInsideMcs,
   listEnzymes,
   mcsRegionAt,
+  recommendDigests,
   reverseComplement,
   translate
 } from "../../src/renderer/domain/cloning";
@@ -529,5 +535,156 @@ describe("site pickers", () => {
     const grouped = groupSiteOptions(siteOptions(digest), findMcsRegions({ name: "p", circular: true, sequence: spread } as never, digest));
     expect(grouped.inMcs).toEqual([]);
     expect(grouped.label).toBe("");
+  });
+});
+
+describe("the cloning enzymes' own sites in the insert", () => {
+  it("separates a site in the middle of the insert from one at its end", () => {
+    const insert = `GGTACC${"ATTTACAAA".repeat(6)}GGTACC${"ATTTACAAA".repeat(6)}`;
+    const [cut] = cutsInInsert(insert, ["KpnI"]);
+    expect(cut).toEqual({ enzyme: "KpnI", internal: [61], nearEnd: [1] });
+  });
+
+  it("finds a degenerate site wherever it matches, not only as the vector spells it", () => {
+    // AccI reads GTMKAC; the vector carries GTCGAC, the insert GTATAC.
+    const insert = `ATGAAA${"CCCTTTAAAGGG".repeat(3)}GTATAC${"CCCTTTAAAGGG".repeat(3)}TAA`;
+    expect(cutsInInsert(insert, ["AccI"])).toEqual([{ enzyme: "AccI", internal: [43], nearEnd: [] }]);
+  });
+
+  it("says nothing when neither enzyme cuts the insert", () => {
+    expect(cutsInInsert("ATGAAACCCGGGTTTTAA", ["KpnI", "XhoI"])).toEqual([]);
+  });
+
+  it("explains an internal site differently for each method", () => {
+    const cuts = [{ enzyme: "KpnI", internal: [61], nearEnd: [] }];
+    expect(describeInsertCuts(cuts, "ligation").join(" ")).toContain("would cut the insert apart");
+    expect(describeInsertCuts(cuts, "gibson").join(" ")).toContain("does not digest the insert");
+  });
+
+  it("asks about a ready-made fragment when the site sits at an end", () => {
+    const notes = describeInsertCuts([{ enzyme: "KpnI", internal: [], nearEnd: [1] }], "ligation");
+    expect(notes.join(" ")).toContain("paste the insert without it");
+  });
+});
+
+describe("the polylinker annotation of the clone", () => {
+  const FILLER = "ACGTTGCAAGCTTAGCGGATAACAATTTCACACAGGAAACAGCTATGACCATGATTACG";
+  const POLY = "GAATTCTTTTTTGGTACCTTTTTTCTCGAGTTTTTT";
+  const PLASMID = `${FILLER}${POLY}AAAACCCCGGGGTTTTAAAACCCCGGGGTTTTAAAACCCC`;
+  const polyStart = FILLER.length;
+  const polyEnd = FILLER.length + POLY.length - 1;
+  const siteIn = (name: string): CutSite => digestSequence(PLASMID, true, [findEnzyme(name)!])[0]!.sites[0]!;
+
+  const cloneWith = (features: unknown) => buildClone({
+    vector: { name: "pTest", circular: true, sequence: PLASMID, features: features as never },
+    insert: "ATGAAACCCGGGTTTAAACCCGGGTTTAAACCCGGGTAA",
+    insertName: "gene",
+    upstream: siteIn("KpnI"),
+    downstream: siteIn("XhoI"),
+    method: "ligation"
+  });
+  const namesOf = (value: unknown): string[] =>
+    (Array.isArray(value) ? value : Object.values(value ?? {})).map((feature) => String((feature as { name: string }).name));
+
+  it("leaves out the polylinker the insert was cloned into", () => {
+    const clone = cloneWith([{ id: "m1", name: "MCS", start: polyStart, end: polyEnd }]);
+    expect(namesOf(clone.document.features)).toEqual(["gene"]);
+    expect(clone.warnings.join(" ")).toContain("MCS was left out of the clone");
+  });
+
+  it("keeps a second polylinker the digest never touched", () => {
+    const clone = cloneWith([
+      { id: "m1", name: "MCS1", start: polyStart, end: polyEnd },
+      { id: "m2", name: "MCS2", start: 0, end: 20 }
+    ]);
+    expect(namesOf(clone.document.features)).toEqual(["MCS2", "gene"]);
+    expect(clone.warnings.join(" ")).toContain("MCS1 was left out");
+  });
+
+  it("handles the annotations as the editor holds them, keyed by id", () => {
+    const clone = cloneWith({ a: { id: "m1", name: "polylinker", start: polyStart, end: polyEnd } });
+    expect(namesOf(clone.document.features)).toEqual(["gene"]);
+  });
+
+  it("leaves other features alone", () => {
+    const clone = cloneWith([{ id: "f1", name: "promoter", start: 0, end: 29 }]);
+    expect(namesOf(clone.document.features)).toEqual(["promoter", "gene"]);
+    expect(clone.warnings.join(" ")).not.toContain("left out of the clone");
+  });
+});
+
+describe("enzymes for checking the finished clone", () => {
+  const PLASMID = readFileSync(path.resolve("pA11990.gb"), "utf8");
+  const VECTOR = PLASMID.slice(PLASMID.indexOf("ORIGIN") + 6).replace(/[^acgtACGT]/g, "").toUpperCase();
+  // sfGFP with its own CTCGAG spelled CTGGAG, so each cloning enzyme cuts the clone once.
+  const INSERT =
+    "ATGAGCAAAGGAGAAGAACTTTTCACTGGAGTTGTCCCAATTCTTGTTGAATTAGATGGTGATGTTAATGGG" +
+    "CACAAATTTTCTGTCCGTGGAGAGGGTGAAGGTGATGCTACAAACGGAAAACTCACCCTTAAATTTATTTGC" +
+    "ACTACTGGAAAACTACCTGTTCCGTGGCCAACACTTGTCACTACTCTGACCTATGGTGTTCAATGCTTTTCC" +
+    "CGTTATCCGGATCATATGAAACGGCATGACTTTTTCAAGAGTGCCATGCCCGAAGGTTATGTACAGGAACGC" +
+    "ACTATATCTTTCAAAGATGACGGGACCTACAAGACGCGTGCTGAAGTCAAGTTTGAAGGTGATACCCTTGTT" +
+    "AATCGTATCGAGTTAAAAGGTATTGATTTTAAAGAAGATGGAAACATTCTTGGACACAAACTGGAGTACAAC" +
+    "TTTAACTCACACAATGTATACATCACGGCAGACAAACAAAAGAATGGAATCAAAGCTAACTTCAAAATTCGC" +
+    "CACAACGTTGAAGATGGTTCCGTTCAACTAGCAGACCATTATCAACAAAATACTCCAATTGGCGATGGCCCT" +
+    "GTCCTTTTACCAGACAACCATTACCTGTCGACACAATCTGCCCTTTCGAAAGATCCCAACGAAAAGCGTGAC" +
+    "CACATGGTCCTTCTTGAGTTTGTAACTGCTGCTGGGATTACACATGGCATGGATGAGCTCTACAAATAA";
+  const siteIn = (name: string): CutSite => digestSequence(VECTOR, true, [findEnzyme(name)!])[0]!.sites[0]!;
+
+  it("reads the fixture used for these digests", () => {
+    expect(VECTOR).toHaveLength(6705);
+  });
+
+  it("offers the cloning pair, which cuts the insert back out", () => {
+    const clone = buildClone({
+      vector: { name: "pA11990", circular: true, sequence: VECTOR },
+      insert: INSERT, insertName: "gene",
+      upstream: siteIn("KpnI"), downstream: siteIn("XhoI"), method: "ligation"
+    });
+    const [first] = recommendDigests({
+      clone: clone.document.sequence!, vector: VECTOR,
+      insertStart: clone.insertStart, insertEnd: clone.insertEnd,
+      releaseWith: ["KpnI", "XhoI"], orientationUnknown: clone.orientationUnknown
+    });
+    expect(first).toMatchObject({ purpose: "release", enzymes: ["KpnI", "XhoI"] });
+    expect(first!.fragments[1]).toBe(INSERT.length + 2);
+    expect(first!.tells).toContain("Cuts the insert back out");
+  });
+
+  it("names enzymes a protocol would use rather than their isoschizomers", () => {
+    const clone = buildClone({
+      vector: { name: "pA11990", circular: true, sequence: VECTOR },
+      insert: INSERT, insertName: "gene",
+      upstream: siteIn("KpnI"), downstream: siteIn("XhoI"), method: "ligation"
+    });
+    const picks = recommendDigests({
+      clone: clone.document.sequence!, vector: VECTOR,
+      insertStart: clone.insertStart, insertEnd: clone.insertEnd,
+      releaseWith: ["KpnI", "XhoI"]
+    });
+    expect(picks.length).toBeGreaterThan(1);
+    expect(picks.flatMap(({ enzymes }) => enzymes).every(isCommonEnzyme)).toBe(true);
+  });
+
+  it("adds a digest that reads the direction when the insert could go in either way", () => {
+    const stuI = siteIn("StuI");
+    const clone = buildClone({
+      vector: { name: "pA11990", circular: true, sequence: VECTOR },
+      insert: INSERT, insertName: "gene",
+      upstream: stuI, downstream: stuI, method: "ligation"
+    });
+    expect(clone.orientationUnknown).toBe(true);
+    const picks = recommendDigests({
+      clone: clone.document.sequence!, vector: VECTOR,
+      insertStart: clone.insertStart, insertEnd: clone.insertEnd,
+      releaseWith: ["StuI"], orientationUnknown: true
+    });
+    const orientation = picks.find(({ purpose }) => purpose === "orientation");
+    expect(orientation).toBeDefined();
+    expect(orientation!.flippedFragments).not.toEqual(orientation!.fragments);
+    expect(picks.filter(({ purpose }) => purpose === "orientation")).toHaveLength(1);
+  });
+
+  it("offers nothing for a plasmid too small to read off a gel", () => {
+    expect(recommendDigests({ clone: "ACGT".repeat(50), vector: "ACGT".repeat(40), insertStart: 0, insertEnd: 39 })).toEqual([]);
   });
 });

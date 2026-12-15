@@ -9,7 +9,7 @@ import { calculatePercentGC, calculateTm } from "@teselagen/sequence-utils";
 import type { PrimerDesignRequest } from "@ove/contracts";
 import type { CloningMethod } from "./assembly";
 import type { Backbone, CutSite } from "./digest";
-import { digestSequence, findEnzyme, reverseComplement } from "./digest";
+import { cutsInInsert, describeInsertCuts, reverseComplement } from "./digest";
 
 export interface AnnealingLimits {
   targetTm: number;
@@ -90,16 +90,10 @@ function ligationTails(
   if (protective.length < 3) {
     notes.push("Most enzymes cut poorly within 3 bases of the end of a fragment; check the supplier's table for this enzyme.");
   }
-  // Digesting the insert catches a degenerate site too: AccI reads GTMKAC, so GTATAC in the
-  // insert is cut although it does not match the GTCGAC the vector happens to carry.
-  const insert = options.insert.toUpperCase();
-  for (const name of new Set([options.upstream.enzyme, options.downstream.enzyme])) {
-    const enzyme = findEnzyme(name);
-    const cuts = enzyme ? (digestSequence(insert, false, [enzyme])[0]?.sites.length ?? 0) : 0;
-    if (cuts) {
-      notes.push(`${name} cuts inside the insert ${cuts === 1 ? "once" : `${cuts} times`}, so the digest will chop the insert apart.`);
-    }
-  }
+  notes.push(...describeInsertCuts(
+    cutsInInsert(options.insert, [options.upstream.enzyme, options.downstream.enzyme]),
+    "ligation"
+  ));
   // The bases outside the site only have to be there; the reverse primer carries them as typed.
   return {
     forwardTail: `${protective}${upstreamSite}`,

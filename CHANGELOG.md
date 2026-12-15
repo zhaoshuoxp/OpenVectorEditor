@@ -15,6 +15,9 @@
 - The wizard says so when a chosen enzyme cuts the vector more than once, when it also cuts the insert (found by digesting the insert, so a degenerate site such as AccI's GTMKAC is caught wherever it matches), when a single digest lets the insert go in either way round, and when a Gibson overlap melts too low to anneal.
 - Primer3 failures are reported without the path of the executable in front of them, in the Clone Wizard and in Primer Design alike.
 - The Clone Wizard has a toolbar button of its own, next to Primers, as well as its entry in the Tools menu.
+- The wizard checks the insert for the cloning enzymes' own sites as soon as it is pasted, and says what that means: a site in the middle would cut the insert apart in a ligation, while one at an end usually means the fragment already carries the site and should be pasted without it. Gibson assembly, which does not digest the insert, is described separately.
+- The clone no longer carries the polylinker annotation it was cloned into: the insert now sits where it was, so the annotation would label the insert as a cloning site. A polylinker the digest never touched is kept.
+- The Clone step suggests enzymes for checking the finished plasmid: the cloning pair that cuts the insert back out, single enzymes whose bands tell the clone from the vector it was built from, and, when the insert could have gone in either way round, one that reads its direction. Fragment sizes are given for the clone and for the parent vector, bands too small or too close together to read off a gel are left out, and the enzymes a protocol would name are preferred over their isoschizomers.
 - Notifications clear themselves sooner: 3 seconds for a confirmation, 4 for a notice, 6 for a warning and 10 for an error. Warnings and errors used to stay on screen for a full minute.
 
 ## 2.3.1

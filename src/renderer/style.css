@@ -1071,6 +1071,11 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .cloneFrameCheck { margin-top: 12px; border-top: 1px solid var(--ove-border); padding-top: 10px; }
 .cloneFrameCheck h3 { margin: 0; font-size: 12px; font-weight: 600; }
 .cloneTranslation { margin: 8px 0 0; font-size: 11px; line-height: 1.5; color: var(--ove-text-muted); }
+.cloneDiagnostics { margin-top: 12px; border-top: 1px solid var(--ove-border); padding-top: 10px; }
+.cloneDiagnostics h3 { margin: 0 0 8px; font-size: 12px; font-weight: 600; }
+.cloneDiagnostics .cloneTable td:nth-child(2),
+.cloneDiagnostics .cloneTable td:nth-child(3) { font-family: var(--ove-mono); white-space: nowrap; }
+.cloneDiagnostics .cloneTable td:last-child { white-space: normal; }
 .cloneNav { border-top: 1px solid var(--ove-border); padding-top: 10px; }
 
 .cloneMcs {

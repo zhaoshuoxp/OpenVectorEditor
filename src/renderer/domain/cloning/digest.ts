@@ -157,6 +157,77 @@ function unusableReason(enzyme: Enzyme, site: CutSite): string | undefined {
   return undefined;
 }
 
+/**
+ * How close to an end a recognition site has to sit before it is worth asking whether the
+ * fragment was ordered with that site already on it. Long enough to cover a site and the
+ * protective bases in front of it.
+ */
+const INSERT_END_ZONE = 12;
+
+export interface InsertCut {
+  enzyme: string;
+  /** 1-based starts of the sites that sit away from both ends of the insert. */
+  internal: number[];
+  /** 1-based starts of the sites that sit at either end, where a ready-made fragment carries them. */
+  nearEnd: number[];
+}
+
+/**
+ * Where the cloning enzymes cut the insert itself. The insert is digested rather than searched
+ * for the vector's own bases, so a degenerate site counts too: AccI reads GTMKAC, and GTATAC in
+ * the insert is cut although it is not the GTCGAC the vector happens to carry.
+ */
+export function cutsInInsert(insert: string, enzymes: Iterable<string>): InsertCut[] {
+  const sequence = insert.toUpperCase();
+  if (!sequence) return [];
+  const found: InsertCut[] = [];
+  for (const name of new Set(enzymes)) {
+    const enzyme = findEnzyme(name);
+    if (!enzyme) continue;
+    const internal: number[] = [];
+    const nearEnd: number[] = [];
+    for (const site of digestSequence(sequence, false, [enzyme])[0]?.sites ?? []) {
+      const atEnd = site.end < INSERT_END_ZONE || site.start >= sequence.length - INSERT_END_ZONE;
+      (atEnd ? nearEnd : internal).push(site.start + 1);
+    }
+    if (internal.length || nearEnd.length) found.push({ enzyme: name, internal, nearEnd });
+  }
+  return found;
+}
+
+/** The same wording wherever the insert's own sites are reported. */
+export function describeInsertCuts(cuts: InsertCut[], method: "ligation" | "gibson"): string[] {
+  const notes: string[] = [];
+  for (const { enzyme, internal, nearEnd } of cuts) {
+    if (internal.length) {
+      notes.push(
+        `${enzyme} cuts inside the insert ${countOf(internal)} (${positionsOf(internal)}). ` +
+        (method === "ligation"
+          ? "Digesting the PCR product would cut the insert apart; clone with another enzyme, or switch to Gibson assembly, which does not digest the insert."
+          : "Gibson assembly does not digest the insert, so the clone is built as shown, but the site will not be unique in it.")
+      );
+    }
+    if (nearEnd.length) {
+      notes.push(
+        `${enzyme} cuts inside the insert ${countOf(nearEnd)} (${positionsOf(nearEnd)}), close to ${nearEnd.length > 1 ? "its ends" : "an end"}. ` +
+        (method === "ligation"
+          ? "If the fragment already carries the cloning site, paste the insert without it: the wizard adds the sites through the primer tails, so the clone would hold the site twice."
+          : "Gibson assembly joins the ends without the sites, so it stays an ordinary part of the insert.")
+      );
+    }
+  }
+  return notes;
+}
+
+function countOf(positions: number[]): string {
+  return positions.length === 1 ? "once" : `${positions.length} times`;
+}
+
+function positionsOf(positions: number[]): string {
+  const shown = positions.slice(0, 3).join(", ");
+  return positions.length > 3 ? `at ${shown} and ${positions.length - 3} more` : `at ${shown}`;
+}
+
 export interface BackboneOptions {
   sequence: string;
   /** The cut that the insert's 5' end is joined to. */

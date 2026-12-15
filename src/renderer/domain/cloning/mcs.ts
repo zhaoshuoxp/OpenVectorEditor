@@ -41,11 +41,16 @@ const CLUSTER_MINIMUM = 4;
 
 const MCS_NAME = /\b(mcs\d*|polylinker|multiple[\s_-]*cloning[\s_-]*(site|region))\b/i;
 
+/** True for the name of a polylinker annotation, whatever the vector's author called it. */
+export function isMcsName(name: unknown): boolean {
+  return MCS_NAME.test(String(name ?? ""));
+}
+
 export function findMcsRegions(document: SequenceDocument, digest: EnzymeDigest[]): McsRegion[] {
   const uniqueSites = groupByPosition(digest);
 
   const annotated = annotationsOf(document)
-    .filter((annotation) => MCS_NAME.test(String(annotation.name ?? "")))
+    .filter((annotation) => isMcsName(annotation.name))
     .map((annotation): McsRegion => ({
       start: Number(annotation.start),
       end: Number(annotation.end),
