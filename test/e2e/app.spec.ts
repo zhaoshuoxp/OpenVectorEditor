@@ -79,7 +79,7 @@ test("keeps the required toolbar order", async () => {
   const expectedOrder = [
     "saveTool", "downloadTool", "importTool", "undoTool", "redoTool", "cutsiteTool",
     "featureTool", "alignmentTool", "versionHistoryTool", "orfTool", "editTool", "findTool",
-    "visibilityTool", "oligoTool"
+    "visibilityTool", "oligoTool", "cloneWizardTool"
   ];
   const actualOrder = await page.locator(".veToolbarItemOuter").evaluateAll((items) =>
     items.map((item) => [...item.classList]

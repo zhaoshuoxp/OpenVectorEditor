@@ -1,5 +1,6 @@
 // Must stay the first import: it seeds settings OVE reads while its own module is evaluated.
 import "./defaults";
+import { createElement, type ReactElement } from "react";
 import {
   createVectorEditor,
   type OveEditorInstance,
@@ -13,6 +14,11 @@ import type {
 export { getRangeSequence, normalizeDnaSequence } from "./sequence";
 import { alignmentTypeLabel, withAlignmentPanel, type PanelDefinition } from "./panels";
 export { withAlignmentPanel } from "./panels";
+import { shortenToasts } from "./toasts";
+export { shortenToasts, TOAST_TIMEOUTS } from "./toasts";
+
+// OVE installs window.toastr while its own module is evaluated, which has happened by now.
+shortenToasts();
 
 export const AXIS_FONT_SCALE_VALUES = [33, 50, 75, 100, 125, 150, 200] as const;
 export type AxisFontScale = (typeof AXIS_FONT_SCALE_VALUES)[number];
@@ -90,6 +96,44 @@ function buildPanelsShown(document: SequenceDocument) {
       { id: "properties", name: "Properties" }
     ]
   ];
+}
+
+/** Blueprint's own git-merge glyph, so the button sits among OVE's icons unnoticed. */
+const GIT_MERGE_PATH =
+  "M12 6c-1.3 0-2.4.84-2.82 2H9c-1.62 0-3-.96-3.63-2.34C6.33 5.16 7 4.16 7 3c0-1.66-1.34-3-3-3S1 1.34 1 3c0 " +
+  "1.3.84 2.4 2 2.81v4.37C1.84 10.6 1 11.7 1 13c0 1.66 1.34 3 3 3s3-1.34 3-3c0-1.3-.84-2.4-2-2.82V8.43A5.89 " +
+  "5.89 0 009 10h.18A2.996 2.996 0 0015 9c0-1.66-1.34-3-3-3zm-8 8c-.55 0-1-.45-1-1s.45-1 1-1 1 .45 1 1-.45 1-1 " +
+  "1zM4 4c-.55 0-1-.45-1-1s.45-1 1-1 1 .45 1 1-.45 1-1 1zm8 6c-.55 0-1-.45-1-1s.45-1 1-1 1 .45 1 1-.45 1-1 1z";
+
+function cloneWizardButton(open: () => void): ReactElement {
+  return createElement(
+    "div",
+    { key: "cloneWizardTool", style: { display: "flex", alignItems: "center" } },
+    createElement("div", { className: "veToolbarSpacer" }),
+    createElement(
+      "div",
+      { className: "veToolbarItemOuter ve-tool-container-cloneWizardTool" },
+      createElement(
+        "button",
+        {
+          type: "button",
+          className: "bp3-button bp3-minimal bp3-intent-primary",
+          title: "Clone Wizard",
+          "aria-label": "Clone Wizard",
+          onClick: open
+        },
+        createElement(
+          "span",
+          { className: "bp3-icon bp3-icon-git-merge", "aria-hidden": true },
+          createElement(
+            "svg",
+            { "data-icon": "git-merge", width: 16, height: 16, viewBox: "0 0 16 16" },
+            createElement("path", { d: GIT_MERGE_PATH, fillRule: "evenodd" })
+          )
+        )
+      )
+    )
+  );
 }
 
 function makeMenuFilter(options: EditorMountOptions) {
@@ -296,7 +340,12 @@ export class TeselagenOveAdapter implements EditorEngine {
             tooltip: "Primer Design",
             tooltipToggled: "Primer Design"
           }
-        ]
+        ],
+        // OVE's toolbar only renders tools it knows, so the wizard's button is appended here.
+        modifyTools: (items: ReactElement[]) =>
+          currentOptions.document.isProtein === true
+            ? items
+            : [...items, cloneWizardButton(() => currentOptions.onOpenTool("clone-wizard"))]
       }
     });
 

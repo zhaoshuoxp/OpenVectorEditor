@@ -14,6 +14,8 @@
 - The annealing temperature and lengths are checked before Primer3 runs; an empty or impossible setting says why instead of producing a primer with nothing to anneal to.
 - The wizard says so when a chosen enzyme cuts the vector more than once, when it also cuts the insert (found by digesting the insert, so a degenerate site such as AccI's GTMKAC is caught wherever it matches), when a single digest lets the insert go in either way round, and when a Gibson overlap melts too low to anneal.
 - Primer3 failures are reported without the path of the executable in front of them, in the Clone Wizard and in Primer Design alike.
+- The Clone Wizard has a toolbar button of its own, next to Primers, as well as its entry in the Tools menu.
+- Notifications clear themselves sooner: 3 seconds for a confirmation, 4 for a notice, 6 for a warning and 10 for an error. Warnings and errors used to stay on screen for a full minute.
 
 ## 2.3.1
 

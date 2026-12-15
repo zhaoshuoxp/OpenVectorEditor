@@ -79,6 +79,7 @@
   --tool-find: #1f6fc4;
   --tool-show: #3d5a73;
   --tool-primers: #d1480f;
+  --tool-clone: #0b7285;
 
   color-scheme: light;
   font-family: var(--ove-font);
@@ -143,6 +144,7 @@
   --tool-find: #6aaaf0;
   --tool-show: #9fb6cc;
   --tool-primers: #f5814f;
+  --tool-clone: #4ec3d9;
 }
 
 :root:has(body.bp3-dark) { color-scheme: dark; background: #1e1e1e; }
@@ -290,6 +292,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .ve-tool-container-findTool .bp3-button { color: var(--tool-find) !important; }
 .ve-tool-container-visibilityTool .bp3-button { color: var(--tool-show) !important; }
 .ve-tool-container-oligoTool .bp3-button { color: var(--tool-primers) !important; }
+.ve-tool-container-cloneWizardTool .bp3-button { color: var(--tool-clone) !important; }
 
 .ve-tool-container-saveTool .bp3-button::after { content: "Save"; }
 .ve-tool-container-downloadTool .bp3-button::after { content: "Export"; }
@@ -312,6 +315,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .ve-tool-container-findTool .bp3-button::after { content: "Find"; }
 .ve-tool-container-visibilityTool .bp3-button::after { content: "Show"; }
 .ve-tool-container-oligoTool .bp3-button::after { content: "Primers"; }
+.ve-tool-container-cloneWizardTool .bp3-button::after { content: "Clone"; }
 
 /* Theme switch occupies the slot of the former dark-mode button at the right of the menu bar. */
 .themeSwitch {

@@ -74,6 +74,18 @@ async function fillDigestAndInsert(page: Page, insertText: string): Promise<void
   await panel(page).getByTestId("clone-insert").fill(insertText);
 }
 
+test("opens from the toolbar as well as the Tools menu", async () => {
+  const { page } = await openWizard();
+  // The editor and the panel's own close button both carry the wizard's name,
+  // so the toolbar button is addressed through its container.
+  const toolbarButton = page.locator(".ve-tool-container-cloneWizardTool").getByRole("button");
+  await expect(toolbarButton).toHaveAttribute("title", "Clone Wizard");
+  await panel(page).getByRole("button", { name: "Close Clone Wizard" }).click();
+  await expect(page.getByRole("region", { name: "Clone Wizard" })).toBeHidden();
+  await toolbarButton.click();
+  await expect(page.getByRole("region", { name: "Clone Wizard" })).toBeVisible();
+});
+
 test("lists the enzymes that cut the vector once", async () => {
   const { page } = await openWizard();
   const analysis = panel(page).locator(".cloneTable");
