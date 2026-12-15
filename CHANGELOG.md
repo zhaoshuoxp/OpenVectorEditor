@@ -3,7 +3,7 @@
 ## Unreleased
 
 - File dialogs remember the folder you used last: File > Open, Save and Save As for a new document, Add Files in the Alignment panel and the Export commands all start there, also after restarting the app.
-- Closing a window, quitting, reloading or installing an update now asks whether to save a sequence with unsaved changes (Save, Don't Save, Cancel) instead of discarding it. On macOS the window's close button shows the unsaved dot.
+- Closing a window, quitting or reloading now asks whether to save a sequence with unsaved changes (Save, Don't Save, Cancel) instead of discarding it. On macOS the window's close button shows the unsaved dot.
 - Fixed Auto Annotate: "Add" failed with "is not iterable" and added nothing. A palindromic sequence such as GAATTC is annotated once instead of once per strand.
 - Save no longer overwrites a file with a format it cannot write. SnapGene (`.dna`, `.prot`), GFF, ABI traces and other read-only formats open as a copy, and Save asks for a new GenBank file next to the original; previously the original was replaced with GenBank text under its old extension.
 - A file with several sequences (multi-record FASTA or GenBank) opens its first sequence as a copy and says so, so Save can no longer replace the whole file with that one record.
@@ -15,9 +15,20 @@
 - Alignments keep IUPAC ambiguity codes, U and amino acids instead of turning every character other than A, C, G and T into N, so protein sequences added through Add Files can be aligned.
 - The app starts when its installation path contains `%`, `[`, `]` or `~`; it used to stop with "IPC request came from an untrusted renderer URL".
 - Links in the Help menu open in the system browser. Help > OVE Version no longer fails with "Cannot read properties of null".
-- If a file given at launch cannot be opened, the error is shown together with a blank window instead of leaving the app running without any window.
+- If a file given at launch cannot be opened, a blank window opens and shows the reason, instead of leaving the app running without any window.
 - Opening a file by relative path while the app is already running resolves it against the folder the command was run in.
 - Alignment, primer design and version history errors are shown as a sentence instead of raw validation output, and aligning from an empty document explains what is missing.
+- Save As no longer writes GenBank text under a name the app cannot read back: a name typed without an extension, or with one such as `.dna` or `.txt`, gets `.gb` appended. The Save dialog also accepts `.gbk`, `.gp` and the other FASTA extensions.
+- Saving as BED is an export: the annotations are written, the window keeps its own file and its unsaved state, and a notice says the sequence was not saved. Before, the window switched to the BED file, later saves wrote BED again and the window could be closed without the sequence ever being saved.
+- Restarting to install an update is refused while a window has unsaved changes, because the installer starts before the windows could ask about them.
+- Cancelling a primer design or an alignment says it was cancelled instead of "exited with code null" or "was stopped (SIGTERM)".
+- A sequence name containing `/`, `:` or other characters that are not allowed in file names no longer produces a broken suggestion in the Save dialog.
+- Version History shows protein lengths in aa.
+- On macOS, Cmd+A, Cmd+Z and Shift+Cmd+Z work again in text boxes such as the Primer Design template and the annotation list.
+- A window showing the first record of a multi-record GenBank file no longer suggests that same file when saving, which would have replaced every record with one.
+- The built-in aligner (BioMSA) aligns DNA containing ambiguity codes such as B or R, and RNA containing N, instead of failing with "All sequences must be of same type"; the original letters are kept in the result. A reverse-complemented RNA read stays RNA.
+- An edit made immediately after saving is no longer missed by the unsaved-changes check, and a window that imported another sequence lets go of the file it was a copy of, so that file can be opened again.
+- A DNA FASTA file with an indented header line or with inosine (I) is no longer opened as a protein.
 - New windows are offset from the current one instead of covering it exactly, cancelling Save As no longer marks the document as saved, and temporary files are removed when a save fails.
 
 ## 2.3.0

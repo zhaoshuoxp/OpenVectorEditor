@@ -182,8 +182,26 @@ test("opens formats it cannot write as a copy and never overwrites them", async 
   expect(await fs.readFile(target, "utf8")).toMatch(/^LOCUS/);
 
   // From here on the window belongs to the new GenBank file and saves straight to it.
+  await fs.writeFile(target, "overwritten by the next save");
   await save(page);
-  await expect.poll(() => mainState(application, "saveDialogs")).toBe(1);
+  await expect.poll(() => fs.readFile(target, "utf8")).toMatch(/^LOCUS/);
+  expect(await mainState(application, "saveDialogs")).toBe(1);
+});
+
+test("does not offer a multi-record GenBank file its own name when saving the copy", async () => {
+  const genbank = await plasmid();
+  const { application, page, directory } = await open({ "plasmids.gb": `${genbank.trimEnd()}\n${genbank}` }, "plasmids.gb");
+  await expect(toast(page, "contains 2 sequences")).toBeVisible();
+  await application.evaluate(({ dialog }) => {
+    dialog.showSaveDialog = (async (...parameters: unknown[]) => {
+      (globalThis as unknown as { offered: string }).offered =
+        (parameters[parameters.length - 1] as { defaultPath: string }).defaultPath;
+      return { canceled: true, filePath: "" };
+    }) as typeof dialog.showSaveDialog;
+  });
+  await save(page);
+  const offered = () => application.evaluate(() => (globalThis as unknown as { offered?: string }).offered);
+  await expect.poll(offered).toBe(path.join(await fs.realpath(directory), "plasmids_pA11990.gb"));
 });
 
 test("keeps the other records of a multi-sequence file", async () => {
@@ -218,6 +236,42 @@ test("Import does not let Save overwrite the file the window was opened from", a
   await save(page);
   await expect.poll(() => mainState(application, "saveDialogs")).toBe(1);
   expect(await fs.readFile(path.join(directory, "original.gb"), "utf8")).toBe(genbank);
+});
+
+test("Save As never writes GenBank text under a name the app cannot open again", async () => {
+  const genbank = await plasmid();
+  const { application, page, directory } = await open({ "work.gb": genbank, "taken.dna": "SnapGene bytes", "taken.dna.gb": "mine" }, "work.gb");
+
+  await answerSaveDialog(application, path.join(directory, "typed.dna"));
+  await chooseMenu(page, "File", [/^Save As/]);
+  await expect(toast(page, "typed.dna.gb")).toBeVisible();
+  expect(await fs.readFile(path.join(directory, "typed.dna.gb"), "utf8")).toMatch(/^LOCUS/);
+  await expect(fs.access(path.join(directory, "typed.dna"))).rejects.toThrow();
+
+  // The dialog asked about "taken.dna", so the GenBank file beside it is not replaced silently.
+  await answerSaveDialog(application, path.join(directory, "taken.dna"));
+  await chooseMenu(page, "File", [/^Save As/]);
+  await expect(toast(page, /taken\.dna\.gb already exists/)).toBeVisible();
+  expect(await fs.readFile(path.join(directory, "taken.dna"), "utf8")).toBe("SnapGene bytes");
+  expect(await fs.readFile(path.join(directory, "taken.dna.gb"), "utf8")).toBe("mine");
+});
+
+test("saving as BED exports the annotations and keeps the window on its own file", async () => {
+  const genbank = await plasmid();
+  const { application, page, directory } = await open({ "work.gb": genbank }, "work.gb");
+  await addFeature(page, "KEPT", basesOf(genbank).slice(400, 430));
+
+  await answerSaveDialog(application, path.join(directory, "regions.bed"));
+  await chooseMenu(page, "File", [/^Save As/]);
+  await expect(toast(page, "the sequence itself was not saved")).toBeVisible();
+  expect(await fs.readFile(path.join(directory, "regions.bed"), "utf8")).toContain("KEPT");
+  await expect(page).toHaveTitle(/pA11990$/);
+
+  // Still unsaved, and Save still goes to the GenBank file without asking.
+  await save(page);
+  await expect(toast(page, /Sequence saved to .*work\.gb/)).toBeVisible();
+  expect(await mainState(application, "saveDialogs")).toBe(1);
+  expect(await fs.readFile(path.join(directory, "work.gb"), "utf8")).toContain("KEPT");
 });
 
 test("reports a save that failed", async () => {
@@ -307,6 +361,8 @@ test("opens a blank window when the launch file cannot be read", async () => {
     const page = await application.firstWindow();
     await page.locator(".veEditor").waitFor({ state: "visible" });
     await expect(page).toHaveTitle(/Untitled Sequence$/);
+    // The reason is shown in the window, not in a dialog that blocks the launch.
+    await expect(toast(page, "No sequence could be parsed from broken.gb")).toBeVisible();
   } finally {
     await application.close().catch(() => undefined);
     await fs.rm(directory, { recursive: true, force: true });

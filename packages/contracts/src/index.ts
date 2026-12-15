@@ -61,6 +61,11 @@ export interface SaveDocumentResult {
   documentName?: string;
   /** Set when the file was written but the format could not hold everything. */
   warning?: string;
+  /**
+   * The file is an export (BED holds annotations only): the window keeps its own file and its
+   * unsaved state.
+   */
+  exported?: boolean;
 }
 
 export interface NumericRangePreference {

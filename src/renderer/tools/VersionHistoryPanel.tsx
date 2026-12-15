@@ -9,6 +9,12 @@ interface VersionHistoryPanelProps {
   restore(revision: DocumentRevision): void;
 }
 
+function revisionLength({ document }: DocumentRevision): string {
+  const protein = document.isProtein === true;
+  const length = (protein ? document.proteinSequence ?? document.sequence : document.sequence)?.length ?? 0;
+  return `${length.toLocaleString()} ${protein ? "aa" : "bp"}`;
+}
+
 export function VersionHistoryPanel({ close, list, restore }: VersionHistoryPanelProps) {
   const [revisions, setRevisions] = useState<DocumentRevision[]>([]);
   const [loading, setLoading] = useState(true);
@@ -48,7 +54,7 @@ export function VersionHistoryPanel({ close, list, restore }: VersionHistoryPane
                   <strong>{revision.document.name || "Untitled Sequence"}</strong>
                   <span>{new Date(revision.savedAt).toLocaleString()}</span>
                 </div>
-                <span>{(revision.document.sequence?.length ?? revision.document.proteinSequence?.length ?? 0).toLocaleString()} bp</span>
+                <span>{revisionLength(revision)}</span>
                 <button type="button" onClick={() => { restore(revision); close(); }}>Restore</button>
               </li>
             ))}

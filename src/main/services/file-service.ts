@@ -4,8 +4,10 @@ import path from "node:path";
 import type { SequenceDocument } from "@ove/contracts";
 
 const fastaExtensions = new Set([".fa", ".fas", ".fasta", ".fna", ".ffn", ".faa"]);
-/** Formats formatSequenceDocument() writes; every other file is opened as a copy (see canSaveInPlace). */
-const writableExtensions = new Set([".gb", ".gbk", ".gp", ".json", ".bed", ...fastaExtensions]);
+/** Formats that hold a whole document; every other file is opened as a copy (see canSaveInPlace). */
+const writableExtensions = new Set([".gb", ".gbk", ".gp", ".json", ...fastaExtensions]);
+/** Written on request, but they list annotations only: an export, never the file a window saves to. */
+const annotationOnlyExtensions = new Set([".bed"]);
 
 async function parserModule() {
   return import("@teselagen/bio-parsers");
@@ -37,11 +39,15 @@ export function parserFileName(fileName: string): string {
 }
 
 /**
- * True when FASTA text holds amino acids: E, F, I, L, P, Q, J, O and Z are not nucleotide
- * codes. Parsed as DNA, bio-parsers silently deletes those letters and keeps the rest.
+ * True when FASTA text holds amino acids: E, F, L, P, Q, J, O and Z are not nucleotide codes.
+ * Parsed as DNA, bio-parsers silently deletes those letters and keeps the rest. "I" is left
+ * out because it also stands for inosine in nucleotide sequences. Header lines may be indented.
  */
 export function looksLikeProteinFasta(text: string): boolean {
-  return text.split("\n").some((line) => !line.startsWith(">") && !line.startsWith(";") && /[EFILPQJOZ]/i.test(line));
+  return text.split("\n").some((rawLine) => {
+    const line = rawLine.trim();
+    return !line.startsWith(">") && !line.startsWith(";") && /[EFLPQJOZ]/i.test(line);
+  });
 }
 
 /**
@@ -50,6 +56,25 @@ export function looksLikeProteinFasta(text: string): boolean {
  */
 export function canSaveInPlace(filePath: string): boolean {
   return writableExtensions.has(path.extname(filePath).toLowerCase());
+}
+
+export function isAnnotationOnlyFormat(filePath: string): boolean {
+  return annotationOnlyExtensions.has(path.extname(filePath).toLowerCase());
+}
+
+/**
+ * The path Save As really writes. A name typed without an extension, or with one that is only
+ * readable ("plasmid.dna", "notes.txt"), would otherwise receive GenBank text under that name,
+ * which the app itself could not open again.
+ */
+export function writableSavePath(filePath: string): string {
+  return canSaveInPlace(filePath) || isAnnotationOnlyFormat(filePath) ? filePath : `${filePath}.gb`;
+}
+
+/** A sequence name as a file name: without path separators and characters Windows rejects. */
+export function fileNameForSequence(name: string | undefined): string {
+  const cleaned = (name ?? "").replace(/[\\/:*?"<>|\u0000-\u001f]+/g, "_").replace(/^[\s.]+|[\s.]+$/g, "");
+  return cleaned || "Untitled Sequence";
 }
 
 /**
@@ -222,10 +247,10 @@ export const openFileFilters = [
 ];
 
 export const saveFileFilters = [
-  { name: "GenBank", extensions: ["gb"] },
-  { name: "FASTA", extensions: ["fasta"] },
+  { name: "GenBank", extensions: ["gb", "gbk", "gp"] },
+  { name: "FASTA", extensions: ["fasta", "fa", "fas", "fna", "ffn", "faa"] },
   { name: "TeselaGen JSON", extensions: ["json"] },
-  { name: "BED", extensions: ["bed"] }
+  { name: "BED (annotations only)", extensions: ["bed"] }
 ];
 
 export const alignmentFileFilters = [

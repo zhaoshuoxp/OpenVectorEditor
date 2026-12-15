@@ -177,6 +177,7 @@ export function parseAlignedFasta(fasta: string, inputs: string[]): string[] {
 
 export class ExternalAligners {
   private readonly activeProcesses = new Set<ChildProcess>();
+  private readonly cancelledProcesses = new WeakSet<ChildProcess>();
 
   public constructor(private readonly paths: AlignerPaths) {}
 
@@ -213,7 +214,10 @@ export class ExternalAligners {
   }
 
   public cancelAll(): void {
-    for (const child of this.activeProcesses) killTree(child);
+    for (const child of this.activeProcesses) {
+      this.cancelledProcesses.add(child);
+      killTree(child);
+    }
     this.activeProcesses.clear();
   }
 
@@ -248,6 +252,7 @@ export class ExternalAligners {
       child.stderr?.on("data", (chunk: Buffer) => stderr.push(chunk));
       child.once("error", (error) => finish(new Error(`${label} could not be started: ${error.message}`)));
       child.once("close", (code, signal) => {
+        if (this.cancelledProcesses.has(child)) return finish(new Error("The alignment was cancelled."));
         if (code === 0) return finish();
         const detail = Buffer.concat(stderr).toString("utf8").trim().split(/\r?\n/).slice(-3).join(" ");
         finish(new Error(

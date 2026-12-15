@@ -17,12 +17,17 @@ export function isNucleotideSequence(sequence: string): boolean {
   return /^[ACGTUNRYSWKMBDHV]+$/i.test(sequence);
 }
 
-/** Keeps each letter's case; characters that are not nucleotide codes are left as they are. */
+/**
+ * Keeps each letter's case; characters that are not nucleotide codes are left as they are.
+ * RNA (U and no T) stays RNA: the complement of A is written as U.
+ */
 export function reverseComplement(sequence: string): string {
+  const rna = /u/i.test(sequence) && !/t/i.test(sequence);
   let result = "";
   for (let index = sequence.length - 1; index >= 0; index -= 1) {
     const base = sequence[index]!;
-    const complement = COMPLEMENTS[base.toUpperCase()];
+    const paired = COMPLEMENTS[base.toUpperCase()];
+    const complement = rna && paired === "T" ? "U" : paired;
     result += complement === undefined ? base : base === base.toUpperCase() ? complement : complement.toLowerCase();
   }
   return result;

@@ -8,7 +8,7 @@ import type {
   AlignmentSequence
 } from "@ove/contracts";
 import type { ExternalAligners } from "./external-aligners";
-import { orientToReference } from "./orientation";
+import { isNucleotideSequence, orientToReference } from "./orientation";
 
 const alignmentTimeoutMilliseconds = 60_000;
 
@@ -19,6 +19,7 @@ interface WorkerResponse {
 
 export class AlignmentService {
   private readonly activeWorkers = new Set<Worker>();
+  private readonly cancelledWorkers = new WeakSet<Worker>();
 
   public constructor(
     private readonly workerPath = path.join(__dirname, "alignment-worker.cjs"),
@@ -72,14 +73,22 @@ export class AlignmentService {
   }
 
   public cancelAll(): void {
-    for (const worker of this.activeWorkers) void worker.terminate();
+    for (const worker of this.activeWorkers) {
+      this.cancelledWorkers.add(worker);
+      void worker.terminate();
+    }
     this.activeWorkers.clear();
     this.externalAligners?.cancelAll();
   }
 
   private async alignGroups(groups: string[][], request: AlignmentRequest): Promise<string[][]> {
     const method = request.method ?? "biomsa";
-    if (method === "biomsa") return this.runWorker(groups);
+    if (method === "biomsa") {
+      const aligned = await this.runWorker(groups.map(biomsaInput));
+      return aligned.map((rows, groupIndex) =>
+        rows.map((row, index) => restoreResidues(row, groups[groupIndex]![index]!))
+      );
+    }
     if (!this.externalAligners) throw new Error(`The ${method} aligner is not configured.`);
     const aligned: string[][] = [];
     for (const group of groups) {
@@ -88,7 +97,7 @@ export class AlignmentService {
     return aligned;
   }
 
-  private runWorker(groups: string[][]): Promise<string[][]> {
+  private runWorker(groups: BiomsaInput[]): Promise<string[][]> {
     return new Promise((resolve, reject) => {
       const worker = new Worker(this.workerPath, {
         workerData: { groups }
@@ -114,10 +123,48 @@ export class AlignmentService {
       });
       worker.once("error", (error) => finish(error));
       worker.once("exit", (code) => {
-        if (code !== 0) finish(new Error(`Alignment worker exited with code ${code}.`));
+        if (this.cancelledWorkers.has(worker)) finish(new Error("The alignment was cancelled."));
+        else if (code !== 0) finish(new Error(`Alignment worker exited with code ${code}.`));
       });
     });
   }
+}
+
+export interface BiomsaInput {
+  type: "nucleic" | "amino";
+  sequences: string[];
+}
+
+/**
+ * The sequences as BioMSA can score them. Its own type detection reads an ambiguity code such
+ * as B, or an RNA containing N, as protein and then refuses to mix it with the reference, and
+ * it misaligns ambiguity codes other than N. So the type is decided here and letters it has no
+ * score for become N (or X in proteins); restoreResidues() puts the real letters back.
+ */
+export function biomsaInput(group: string[]): BiomsaInput {
+  if (group.every(looksNucleic)) {
+    return { type: "nucleic", sequences: group.map((sequence) => sequence.toUpperCase().replace(/[^ACGTU]/g, "N")) };
+  }
+  return {
+    type: "amino",
+    sequences: group.map((sequence) => sequence.toUpperCase().replace(/[^ACDEFGHIKLMNPQRSTVWY]/g, "X"))
+  };
+}
+
+/** Nucleotide codes only, and mostly plain bases: a peptide such as "MASKVHR" also fits the codes. */
+function looksNucleic(sequence: string): boolean {
+  if (!isNucleotideSequence(sequence)) return false;
+  const plain = sequence.replace(/[^ACGTUN]/gi, "").length;
+  return plain / sequence.length > 0.7;
+}
+
+/** Copies the original residues into an aligned row, keeping only the gaps from the aligner. */
+export function restoreResidues(aligned: string, original: string): string {
+  if (aligned.replace(/-/g, "").length !== original.length) {
+    throw new Error("The aligner changed the length of a sequence.");
+  }
+  let next = 0;
+  return Array.from(aligned, (character) => (character === "-" ? "-" : original[next++]!)).join("");
 }
 
 function toTracks(

@@ -17,6 +17,9 @@ describe("strand orientation", () => {
   it("reverse-complements with ambiguity codes and case kept", () => {
     expect(reverseComplement("ATGC")).toBe("GCAT");
     expect(reverseComplement("aacRYn")).toBe("nRYgtt");
+    // RNA stays RNA.
+    expect(reverseComplement("AUGCn")).toBe("nGCAU");
+    expect(reverseComplement("augc")).toBe("gcau");
     expect(reverseComplement(reverseComplement(reference))).toBe(reference);
   });
 

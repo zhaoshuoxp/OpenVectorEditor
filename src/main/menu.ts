@@ -78,9 +78,13 @@ function macTemplate(actions: MenuActions): MenuItemConstructorOptions[] {
         hidden({ label: "New Window", accelerator: "CmdOrCtrl+N", click: actions.createNewWindow }),
         hidden({ label: "Open", accelerator: "CmdOrCtrl+O", click: () => void actions.openFiles() }),
         hidden({ role: "close" }),
+        // Without these items macOS does not deliver the shortcuts to text boxes at all.
+        hidden({ role: "undo" }),
+        hidden({ role: "redo" }),
         hidden({ role: "cut" }),
         hidden({ role: "copy" }),
         hidden({ role: "paste" }),
+        hidden({ role: "selectAll" }),
         hidden(reloadItem(actions, false)),
         hidden({ role: "toggleDevTools" })
       ]

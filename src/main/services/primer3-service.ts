@@ -8,6 +8,7 @@ const primer3TimeoutMilliseconds = 30_000;
 
 export class Primer3Service {
   private readonly activeProcesses = new Set<ChildProcessWithoutNullStreams>();
+  private readonly cancelledProcesses = new WeakSet<ChildProcessWithoutNullStreams>();
 
   public constructor(
     private readonly electronApp: App,
@@ -28,6 +29,7 @@ export class Primer3Service {
 
   public cancelAll(): void {
     for (const child of this.activeProcesses) {
+      this.cancelledProcesses.add(child);
       child.kill();
     }
     this.activeProcesses.clear();
@@ -161,7 +163,8 @@ export class Primer3Service {
         });
         child.on("close", (code) => {
           if (settled) return;
-          if (code === 0) finish(undefined, { stdout, stderr, binaryPath: candidate });
+          if (this.cancelledProcesses.has(child)) finish(new Error("Primer design was cancelled."));
+          else if (code === 0) finish(undefined, { stdout, stderr, binaryPath: candidate });
           else finish(new Error(stderr || `primer3_core exited with code ${String(code)}.`));
         });
       };

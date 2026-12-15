@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import path from "node:path";
 import {
   app,
@@ -38,10 +39,13 @@ import {
   canSaveInPlace,
   countAnnotations,
   documentNameFromPath,
+  fileNameForSequence,
+  isAnnotationOnlyFormat,
   isSequenceOnlyFormat,
   openFileFilters,
   parseSequenceFile,
-  saveFileFilters
+  saveFileFilters,
+  writableSavePath
 } from "./services/file-service";
 import { HistoryService } from "./services/history-service";
 import { PreferencesService } from "./services/preferences-service";
@@ -91,14 +95,14 @@ app.on("second-instance", (_event, commandLine, workingDirectory) => {
   // Relative paths belong to the folder the second launch was started from, not ours.
   const requestedPaths = findLaunchFiles(commandLine, !app.isPackaged)
     .map((requestedPath) => path.resolve(workingDirectory, requestedPath));
-  if (requestedPaths.length) void Promise.all(requestedPaths.map(openPath));
+  if (requestedPaths.length) void Promise.all(requestedPaths.map(openPathOrReport));
   else focusedWindow()?.focus();
 });
 
 app.on("open-file", (event, filePath) => {
   event.preventDefault();
   if (!app.isReady()) pendingMacFiles.push(filePath);
-  else void openPath(filePath);
+  else void openPathOrReport(filePath);
 });
 
 app.whenReady().then(async () => {
@@ -118,10 +122,16 @@ app.whenReady().then(async () => {
   const launchPaths = pendingMacFiles.length
     ? [...new Set(pendingMacFiles.splice(0))]
     : findLaunchFiles(process.argv, !app.isPackaged);
-  await Promise.all(launchPaths.map(openPath));
-  // Also when every launch file failed to open: without a window, Windows and Linux would
-  // keep an invisible process alive that nothing can quit.
-  if (!windows.size) await createWindow({ document: { circular: true } });
+  const failures = (await Promise.all(launchPaths.map(openPath)))
+    .filter((failure): failure is string => failure !== undefined);
+  // Also when every launch file failed to open: without a window, Windows and Linux would keep
+  // an invisible process alive that nothing can quit. The reason is shown inside that window
+  // rather than in a dialog that has to be dismissed before anything appears.
+  if (!windows.size) {
+    await createWindow({ document: { circular: true }, ...(failures.length ? { notices: failures } : {}) });
+  } else {
+    failures.forEach(reportOpenFailure);
+  }
 });
 
 app.on("before-quit", () => {
@@ -227,14 +237,16 @@ async function createWindow(launchContext: LaunchContext, openedFrom?: string): 
   return browserWindow;
 }
 
-async function openPath(requestedPath: string): Promise<void> {
+/** Opens a file in a window of its own. Returns why it could not be opened, if it could not. */
+async function openPath(requestedPath: string): Promise<string | undefined> {
   try {
     const filePath = await canonicalPath(requestedPath);
     const existing = findWindowByPath(filePath);
     if (existing) {
+      if (existing.browserWindow.isMinimized()) existing.browserWindow.restore();
       existing.browserWindow.show();
       existing.browserWindow.focus();
-      return;
+      return undefined;
     }
     const { documents, warnings } = await parseSequenceFile(filePath);
     const fileName = path.basename(filePath);
@@ -260,14 +272,21 @@ async function openPath(requestedPath: string): Promise<void> {
       },
       saveInPlace ? undefined : filePath
     );
+    return undefined;
   } catch (error) {
-    // Not awaited: at launch the fallback window must not wait for this box to be dismissed.
-    void dialog.showMessageBox({
-      type: "error",
-      title: "Unable to Open Sequence",
-      message: errorMessage(error)
-    });
+    return errorMessage(error);
   }
+}
+
+async function openPathOrReport(requestedPath: string): Promise<void> {
+  const failure = await openPath(requestedPath);
+  if (failure) reportOpenFailure(failure);
+}
+
+function reportOpenFailure(message: string): void {
+  const options = { type: "error" as const, title: "Unable to Open Sequence", message };
+  const owner = focusedWindow();
+  void (owner ? dialog.showMessageBox(owner, options) : dialog.showMessageBox(options));
 }
 
 async function openFilesFromDialog(parent?: BrowserWindow): Promise<void> {
@@ -283,7 +302,7 @@ async function openFilesFromDialog(parent?: BrowserWindow): Promise<void> {
     : await dialog.showOpenDialog(options);
   if (result.canceled || !result.filePaths.length) return;
   await recentDirectory.remember(result.filePaths[0]!);
-  await Promise.all(result.filePaths.map(openPath));
+  await Promise.all(result.filePaths.map(openPathOrReport));
 }
 
 function registerIpcHandlers(): void {
@@ -309,13 +328,14 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle(IPC_CHANNELS.saveDocument, async (event, input: unknown) => {
-    const request = parseIpcRequest(saveDocumentRequestSchema, input) as SaveDocumentRequest;
     const record = getRecord(event);
     try {
+      // Inside the try: a request that fails validation must also release a close that waits for it.
+      const request = parseIpcRequest(saveDocumentRequestSchema, input) as SaveDocumentRequest;
       let filePath = record.launchContext.filePath;
 
       if (request.mode === "saveAs" || !filePath) {
-        const suggestedName = `${request.document.name || "Untitled_Sequence"}.gb`;
+        const suggestedName = `${fileNameForSequence(request.document.name)}.gb`;
         const result = await dialog.showSaveDialog(record.browserWindow, {
           filters: saveFileFilters,
           title: suggestedName,
@@ -326,8 +346,30 @@ function registerIpcHandlers(): void {
           abandonClose(record);
           return { canceled: true };
         }
-        filePath = await canonicalPath(result.filePath);
+        const chosenPath = await canonicalPath(result.filePath);
+        filePath = writableSavePath(chosenPath);
+        // The dialog only asked about replacing the name that was typed, not the one used instead.
+        if (filePath !== chosenPath && existsSync(filePath)) {
+          throw new Error(
+            `${path.basename(chosenPath)} is not a format that can be written, and ${path.basename(filePath)} ` +
+            "already exists. Choose a name ending in .gb, .fasta or .json."
+          );
+        }
         await recentDirectory.remember(filePath);
+      }
+
+      if (isAnnotationOnlyFormat(filePath)) {
+        // BED lists the annotations and nothing else. Treating it as the window's file made
+        // every later Save write BED again and let the window close without the sequence saved.
+        await atomicWriteSequenceDocument(request.document as SequenceDocument, filePath);
+        abandonClose(record);
+        return {
+          canceled: false,
+          filePath,
+          exported: true,
+          warning: "BED files hold only the annotations, so the sequence itself was not saved. " +
+            "Use Save As with GenBank to save it."
+        };
       }
 
       const documentName = documentNameFromPath(filePath);
@@ -374,8 +416,12 @@ function registerIpcHandlers(): void {
   ipcMain.handle(IPC_CHANNELS.detachFile, (event) => {
     const record = getRecord(event);
     const { filePath, ...rest } = record.launchContext;
-    if (!filePath) return;
-    record.saveDirectory = path.dirname(filePath);
+    // A window showing a copy (openedFrom) lets go of that file too: it now holds another
+    // sequence, so opening the file again must not just bring this window forward.
+    const source = filePath ?? record.openedFrom;
+    if (!source) return;
+    record.saveDirectory = path.dirname(source);
+    record.openedFrom = undefined;
     record.launchContext = rest;
   });
 
@@ -444,9 +490,23 @@ function registerIpcHandlers(): void {
     return updatePreferences(parseIpcRequest(preferencesPatchSchema, input) as Partial<AppPreferences>);
   });
 
-  ipcMain.handle(IPC_CHANNELS.restartForUpdate, (event) => {
-    getRecord(event);
-    if (updateDownloaded) autoUpdater.quitAndInstall();
+  ipcMain.handle(IPC_CHANNELS.restartForUpdate, async (event) => {
+    const record = getRecord(event);
+    if (!updateDownloaded) return;
+    // quitAndInstall starts the installer before any window is asked about its changes, and the
+    // installer then closes the app, so unsaved work has to be dealt with first.
+    const unsaved = [...windows.values()].filter(({ edited }) => edited).length;
+    if (unsaved) {
+      await dialog.showMessageBox(record.browserWindow, {
+        type: "warning",
+        buttons: ["OK"],
+        message: "Save your changes before restarting.",
+        detail: `${unsaved === 1 ? "A window has" : `${unsaved} windows have`} unsaved changes. ` +
+          "Save or close them, then choose Restart again."
+      });
+      return;
+    }
+    autoUpdater.quitAndInstall();
   });
 }
 
@@ -478,7 +538,14 @@ function abandonClose(record: WindowRecord): void {
 
 function suggestedSavePath(record: WindowRecord, suggestedName: string): string {
   if (record.openedFrom) {
-    return path.join(path.dirname(record.openedFrom), `${documentNameFromPath(record.openedFrom)}.gb`);
+    const folder = path.dirname(record.openedFrom);
+    const baseName = documentNameFromPath(record.openedFrom);
+    const suggestion = path.join(folder, `${baseName}.gb`);
+    // A copy of a multi-record "plasmids.gb" must not be offered that very file again:
+    // accepting the suggestion would replace all of its records with this one.
+    return suggestion.toLowerCase() === record.openedFrom.toLowerCase()
+      ? path.join(folder, `${baseName}_${suggestedName}`)
+      : suggestion;
   }
   return path.join(record.saveDirectory ?? recentDirectory.current() ?? app.getPath("downloads"), suggestedName);
 }
@@ -498,7 +565,10 @@ function rememberExportDirectory(): void {
   });
 }
 
-/** Closing, quitting and installing an update all pass through here before changes are dropped. */
+/**
+ * Closing and quitting pass through here before changes are dropped. Installing an update does
+ * not: its installer starts first, so restartForUpdate refuses while a window has changes.
+ */
 async function confirmClose(record: WindowRecord): Promise<void> {
   if (record.closePromptOpen) return;
   record.closePromptOpen = true;

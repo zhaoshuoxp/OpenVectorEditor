@@ -6,12 +6,15 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   canSaveInPlace,
   countAnnotations,
+  fileNameForSequence,
+  isAnnotationOnlyFormat,
   looksLikeProteinFasta,
   normalizeSequenceText,
   parseSequenceFile,
   parserFileName,
   readSequenceFile,
-  readSequenceFiles
+  readSequenceFiles,
+  writableSavePath
 } from "../../src/main/services/file-service";
 
 const directories: string[] = [];
@@ -136,6 +139,10 @@ describe("sequence file parsing", () => {
     expect(String(documents[0]?.proteinSequence).toUpperCase()).toBe(protein);
     expect(warnings).toEqual([]);
     expect(looksLikeProteinFasta(">leq\nACGTNRYKM\n")).toBe(false);
+    // An indented header is still a header, and I is inosine in a nucleotide sequence.
+    expect(looksLikeProteinFasta("  >example sequence FLEQ\nACGTACGT\n")).toBe(false);
+    expect(looksLikeProteinFasta(">probe\nACGTIACGT\n")).toBe(false);
+    expect(looksLikeProteinFasta(">pep\nMKKLI\n")).toBe(true);
   });
 
   it("reports what the parser removed from a file that still opened", async () => {
@@ -152,7 +159,27 @@ describe("sequence file parsing", () => {
 
   it("only saves in place to formats it can write", () => {
     for (const name of ["a.gb", "a.GBK", "a.gp", "a.json", "a.fasta", "a.fa", "a.faa"]) expect(canSaveInPlace(name)).toBe(true);
-    for (const name of ["a.dna", "a.prot", "a.ab1", "a.gff3", "a.geneious", "a.txt", "a"]) expect(canSaveInPlace(name)).toBe(false);
+    for (const name of ["a.dna", "a.prot", "a.ab1", "a.gff3", "a.geneious", "a.txt", "a", "a.bed"]) expect(canSaveInPlace(name)).toBe(false);
+  });
+
+  it("gives Save As a GenBank name when the typed one cannot be written", () => {
+    expect(writableSavePath("/x/plasmid.dna")).toBe("/x/plasmid.dna.gb");
+    expect(writableSavePath("/x/plasmid")).toBe("/x/plasmid.gb");
+    expect(writableSavePath("/x/notes.txt")).toBe("/x/notes.txt.gb");
+    for (const name of ["/x/a.gb", "/x/a.GBK", "/x/a.fasta", "/x/a.json", "/x/a.bed"]) expect(writableSavePath(name)).toBe(name);
+  });
+
+  it("treats BED as an export that never becomes the window's file", () => {
+    expect(isAnnotationOnlyFormat("regions.BED")).toBe(true);
+    expect(isAnnotationOnlyFormat("regions.gb")).toBe(false);
+  });
+
+  it("turns a sequence name into a file name the save dialog accepts", () => {
+    expect(fileNameForSequence("pET28a(+) / GFP: v2?")).toBe("pET28a(+) _ GFP_ v2_");
+    expect(fileNameForSequence("a\\b|c")).toBe("a_b_c");
+    expect(fileNameForSequence("  ..  ")).toBe("Untitled Sequence");
+    expect(fileNameForSequence(undefined)).toBe("Untitled Sequence");
+    expect(fileNameForSequence("pUC19")).toBe("pUC19");
   });
 
   it("counts annotations stored as arrays or as objects keyed by id", () => {

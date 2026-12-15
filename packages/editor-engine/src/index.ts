@@ -287,8 +287,9 @@ export class TeselagenOveAdapter implements EditorEngine {
       }
     });
 
-    // OVE gives the sequence data a new id on every edit and restores the old one on undo, so
-    // comparing ids tells whether the document differs from what was last loaded or saved.
+    // OVE gives the sequence data a new id whenever it changes, undo and redo included, so an
+    // id other than the one last loaded or saved means there may be changes to save. Undoing
+    // back to the saved state still counts as changed, which errs on the side of asking.
     const stateId = (): unknown => instance.getState().sequenceData?.stateTrackingId;
     let savedStateId: unknown;
     // Documents pushed in from outside (auto-annotate, restore) bypass OVE's edit tracking.

@@ -26,6 +26,7 @@ export function App() {
   const sessionRef = useRef<EditorSession | null>(null);
   const preferencesRef = useRef<AppPreferences | null>(null);
   const hasFileRef = useRef(false);
+  const reportEditedRef = useRef<((force?: boolean) => void) | null>(null);
   const [launch, setLaunch] = useState<LaunchContext | null>(null);
   const [preferences, setPreferences] = useState<AppPreferences | null>(null);
   const [activeTool, setActiveTool] = useState<AuxiliaryTool | null>(null);
@@ -104,17 +105,21 @@ export function App() {
     // The main process asks before closing a window with unsaved changes, so it is told
     // whenever that state flips: after anything the user does, and on a timer for the rest.
     let reportedEdited = false;
-    const reportEdited = (): void => {
+    const reportEdited = (force = false): void => {
       const edited = session.isDirty();
-      if (edited === reportedEdited) return;
+      if (!force && edited === reportedEdited) return;
       reportedEdited = edited;
       void window.desktopApi.setDocumentEdited(edited);
     };
+    reportEditedRef.current = reportEdited;
+    // The main process keeps its own copy of this flag across a reload of the page.
+    reportEdited(true);
     const reportSoon = (): void => void window.setTimeout(reportEdited, 0);
     const editEvents = ["keyup", "mouseup", "paste", "cut", "drop"] as const;
     editEvents.forEach((type) => window.addEventListener(type, reportSoon, true));
     const editedTimer = window.setInterval(reportEdited, 300);
     return () => {
+      reportEditedRef.current = null;
       window.clearInterval(editedTimer);
       editEvents.forEach((type) => window.removeEventListener(type, reportSoon, true));
       stopReleasingLabels();
@@ -166,12 +171,21 @@ export function App() {
       return false;
     }
     if (result.canceled) return false;
+    if (result.exported) {
+      // An export leaves the window with its own file, name and unsaved changes.
+      notifySuccess(`Annotations exported to ${result.filePath ?? "file"}`);
+      if (result.warning) notifyWarning(result.warning);
+      return false;
+    }
     const savedDocument = {
       ...document,
       ...(result.documentName ? { name: result.documentName } : {})
     };
     sessionRef.current?.updateDocument(savedDocument);
     sessionRef.current?.markSaved();
+    // The main process cleared its flag when it wrote the file. Reporting again keeps the two
+    // in step, so an edit made right after the save is not mistaken for "still saved".
+    reportEditedRef.current?.(true);
     hasFileRef.current = Boolean(result.filePath);
     setLaunch((current) => current
       ? { document: savedDocument, ...(result.filePath ? { filePath: result.filePath } : {}) }
