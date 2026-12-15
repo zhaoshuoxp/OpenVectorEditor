@@ -60,7 +60,7 @@ jobs:
           node-version: 22.12.0
           cache: npm
       - run: npm ci
-      - name: Build NSIS and portable packages
+      - name: Build the NSIS installer
         run: npm run package:win
         env:
           WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
@@ -69,8 +69,7 @@ jobs:
         with:
           name: release-windows-x64
           path: |
-            release/*.exe
-            release/*.exe.blockmap
+            release/OpenVectorEditor-*-win-x64.exe
             release/latest.yml
           if-no-files-found: error
           compression-level: 0
@@ -98,12 +97,12 @@ jobs:
           else
             echo "enabled=false" >> "$GITHUB_OUTPUT"
           fi
-      - name: Build unsigned DMG and ZIP packages
+      - name: Build unsigned DMG packages
         if: steps.mac-signing.outputs.enabled != 'true'
         run: npm run package:mac
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
-      - name: Build, sign, and notarize DMG and ZIP packages
+      - name: Build, sign, and notarize DMG packages
         if: steps.mac-signing.outputs.enabled == 'true'
         run: npm run package:mac
         env:
@@ -116,26 +115,16 @@ jobs:
         with:
           name: release-macos
           path: |
-            release/*.dmg
-            release/*.zip
-            release/*.blockmap
-            release/latest-mac.yml
+            release/OpenVectorEditor-*-mac-arm64.dmg
+            release/OpenVectorEditor-*-mac-x64.dmg
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
 
   linux:
-    name: Linux ${{ matrix.arch }}
+    name: Linux x64
     needs: verify
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: x64
-            runner: ubuntu-24.04
-          - arch: arm64
-            runner: ubuntu-24.04-arm
-    runs-on: ${{ matrix.runner }}
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v6
@@ -143,18 +132,14 @@ jobs:
           node-version: 22.12.0
           cache: npm
       - run: npm ci
-      - run: npm run build
-      - run: npm run validate-primer3:linux
-      - name: Build AppImage and Debian package
-        run: npx electron-builder --linux AppImage deb --${{ matrix.arch }} --publish never
+      - name: Build the AppImage
+        run: npm run package:linux
       - uses: actions/upload-artifact@v7
         with:
-          name: release-linux-${{ matrix.arch }}
+          name: release-linux-x64
           path: |
-            release/*.AppImage
-            release/*.deb
-            release/*.blockmap
-            release/latest-linux*.yml
+            release/OpenVectorEditor-*-linux-x64.AppImage
+            release/latest-linux.yml
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
@@ -166,22 +151,45 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v7
         with:
           pattern: release-*
           path: release-assets
           merge-multiple: true
-      - name: Generate checksums
-        working-directory: release-assets
-        run: sha256sum * > SHA256SUMS.txt
       - name: List release assets
         run: ls -lh release-assets
+      - name: Write release notes
+        shell: bash
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          base="https://github.com/${GITHUB_REPOSITORY}/releases/download/v${version}"
+          {
+            echo "## Downloads"
+            echo
+            echo "| Platform | File |"
+            echo "| --- | --- |"
+            for entry in "macOS Apple Silicon|mac-arm64.dmg" "macOS Intel|mac-x64.dmg" "Windows x64|win-x64.exe" "Linux x64|linux-x64.AppImage"; do
+              file="OpenVectorEditor-${version}-${entry#*|}"
+              test -f "release-assets/${file}" || { echo "Missing ${file}" >&2; exit 1; }
+              echo "| ${entry%%|*} | [${file}](${base}/${file}) |"
+            done
+            echo
+            echo "The \`latest*.yml\` files are update metadata used by the application itself; they do not need to be downloaded."
+            echo
+            echo "## Changes"
+            echo
+            awk -v heading="## ${version}" '$0 == heading { found = 1; next } /^## / { if (found) exit } found' CHANGELOG.md
+          } > release-notes.md
+          cat release-notes.md
       - name: Keep a combined artifact for manual runs
         if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v7
         with:
           name: release-all-platforms
-          path: release-assets
+          path: |
+            release-assets
+            release-notes.md
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
@@ -193,5 +201,5 @@ jobs:
         run: >-
           gh release create "$GITHUB_REF_NAME" ./release-assets/*
           --verify-tag
-          --generate-notes
+          --notes-file release-notes.md
           --title "OpenVectorEditor $GITHUB_REF_NAME"

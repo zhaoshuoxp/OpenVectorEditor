@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.3.0
+
+- Restyled the interface after classic desktop sequence editors such as SnapGene: grey gradient window chrome, colour-coded toolbar icons with captions (Save, Enzymes, Features, Align, Primers, ...), view tabs along the bottom of each pane, square-cornered menus with light-blue highlights, pale-yellow tooltips, gridded data tables and dialog-style tool panels, in both light and dark themes.
+- Map labels now use a proportional sans-serif font, and restriction enzyme names are drawn in plain dark text instead of salmon italics.
+- Fixed alignments doing nothing visible: the finished alignment now opens as its own closable editor tab, labelled with its alignment type.
+- Saving, restoring a revision or auto-annotating no longer resets the editor tabs, so open alignment results stay open.
+- On Windows and Linux the native menu bar is no longer drawn inside the window above the editor's own File/Edit/View menu. Its keyboard shortcuts keep working, and the editor's File menu gains New Window and Open… entries.
+- Simplified releases to one file per platform: a DMG each for Apple Silicon and Intel Macs, a Windows x64 installer and a Linux x64 AppImage. The portable Windows executable, macOS updater ZIPs, Debian packages, Linux arm64 builds, blockmaps and `SHA256SUMS.txt` are no longer published; GitHub shows each file's SHA-256 digest on the release page.
+- macOS no longer checks for automatic updates, because the unsigned DMG builds cannot install them; download the new DMG from the release page instead. Windows and Linux keep updating in place.
+
 ## 2.2.0
 
 - Redesigned the interface styling with a shared light/dark token palette while keeping the existing layout: neutral toolbar and menu chrome, rounded menus, tooltips, dialogs, inputs and data tables, and refreshed tool panels.
