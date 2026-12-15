@@ -191,6 +191,12 @@ build_muscle() {
 
   local cxxflags="-O3 -DNDEBUG -Wno-unknown-pragmas -w"
   local muscle_ldflags="$ldflags"
+  if [ "$target" = linux-arm64 ]; then
+    # myutils.h detects 64-bit ARM by __arm64__, which only Apple's compilers define; GCC on Linux
+    # defines __aarch64__. Without it MUSCLE treats itself as a 32-bit program and aborts.
+    perl -pi -e 's/defined\(__arm64__\)/defined(__arm64__) || defined(__aarch64__)/' "${muscle_src}/src/myutils.h"
+    grep -q '__aarch64__' "${muscle_src}/src/myutils.h"
+  fi
   if [ "$target" = win32-x64 ]; then
     # Upstream builds Windows with MSVC only, and its "#ifdef _MSC_VER" branches are really
     # "on Windows" branches (windows.h, psapi, io.h), which MinGW-w64 provides as well.
@@ -243,6 +249,8 @@ EOF
   {
     if [ "$target" = win32-x64 ]; then
       echo "MUSCLE ${MUSCLE_VERSION}, built from ${MUSCLE_URL}. Changes: _MSC_VER tests replaced by _WIN32 so MinGW-w64 takes upstream's Windows code paths, and the MSVC fseeko() shim in myutils.cpp renamed to muscle_fseeko."
+    elif [ "$target" = linux-arm64 ]; then
+      echo "MUSCLE ${MUSCLE_VERSION}, built from ${MUSCLE_URL}. Change: myutils.h also recognises __aarch64__ (GCC's 64-bit ARM macro) next to Apple's __arm64__, so the program knows it is 64-bit."
     else
       echo "MUSCLE ${MUSCLE_VERSION}, built from ${MUSCLE_URL} without source changes."
     fi
