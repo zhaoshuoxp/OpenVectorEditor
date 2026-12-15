@@ -204,12 +204,13 @@ function UpdateNotification({ status, close }: { status: UpdateStatus; close(): 
 
 function updateMessage(status: UpdateStatus): string {
   switch (status.state) {
-    case "checking": return "Checking for updates…";
+    case "checking": return "";
     case "available": return `Version ${status.version ?? "update"} is available. Downloading now…`;
     case "not-available": return "";
     case "progress": return `Downloading update: ${Math.round(status.percent)}%`;
     case "downloaded": return "Update downloaded. It will be installed on restart. Restart now?";
-    case "error": return `Error updating: ${status.message}`;
+    // Never the raw updater error: it is a multi-kilobyte HTTP dump with a stack trace.
+    case "error": return "The update could not be downloaded. Download the latest version from the Releases page on GitHub instead.";
   }
 }
 

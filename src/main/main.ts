@@ -332,15 +332,25 @@ function configureAutoUpdater(): void {
       browserWindow.webContents.send(IPC_CHANNELS.updateStatus, status);
     }
   };
+  let updateFound = false;
   autoUpdater.on("checking-for-update", () => send({ state: "checking" }));
-  autoUpdater.on("update-available", (info) => send({ state: "available", version: info.version }));
+  autoUpdater.on("update-available", (info) => {
+    updateFound = true;
+    send({ state: "available", version: info.version });
+  });
   autoUpdater.on("update-not-available", () => send({ state: "not-available" }));
   autoUpdater.on("download-progress", ({ percent }) => send({ state: "progress", percent }));
   autoUpdater.on("update-downloaded", (info) => {
     updateDownloaded = true;
     send({ state: "downloaded", version: info.version });
   });
-  autoUpdater.on("error", (error) => send({ state: "error", message: error.message }));
+  autoUpdater.on("error", (error) => {
+    // electron-updater errors carry the full HTTP response and stack trace. A failed check
+    // (offline, a release without update metadata, GitHub rate limits) is not something the
+    // user can act on, so it is only logged; a failed download gets a short notice.
+    console.warn(`Update ${updateFound ? "download" : "check"} failed: ${error.message}`);
+    send(updateFound ? { state: "error", message: "download-failed" } : { state: "not-available" });
+  });
   // Releases ship one DMG per Mac architecture and no updater ZIP, and unsigned Mac builds
   // cannot install updates anyway, so macOS users update by downloading the new DMG.
   if (app.isPackaged && process.platform !== "darwin") void autoUpdater.checkForUpdatesAndNotify();

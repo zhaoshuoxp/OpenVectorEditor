@@ -1,10 +1,15 @@
 declare module "@teselagen/bio-parsers" {
   import type { SequenceDocument } from "@ove/contracts";
 
+  export interface ParseResult {
+    parsedSequence?: SequenceDocument;
+    success?: boolean;
+    messages?: string[];
+  }
   export function anyToJson(
-    data: Buffer | Uint8Array | string,
+    data: Buffer | Uint8Array | string | { buffer: Buffer },
     options?: { fileName?: string }
-  ): Promise<Array<{ parsedSequence: SequenceDocument }>>;
+  ): Promise<ParseResult[]>;
   export function jsonToFasta(document: SequenceDocument): string;
   export function jsonToBed(document: SequenceDocument): string;
   export function jsonToGenbank(document: SequenceDocument): string;

@@ -41,6 +41,8 @@ output_root="${project_root}/bin/aligners/${target}"
 jobs="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)"
 
 host_flags=()
+strip_tool="strip"
+muscle_openmp=false
 exe=""
 cflags="-O2"
 ldflags=""
@@ -61,7 +63,20 @@ case "$target" in
   win32-x64)
     exe=".exe"
     ldflags="-static"
-    export CC="${CC:-gcc}" CXX="${CXX:-g++}"
+    # squid's stopwatch otherwise needs POSIX times()/sys/times.h, which MinGW lacks.
+    cflags="${cflags} -DSRE_STRICT_ANSI"
+    case "$(uname -s)" in
+      MINGW64*|MSYS*)
+        export CC="${CC:-gcc}" CXX="${CXX:-g++}"
+        muscle_openmp=true
+        ;;
+      *)
+        # Cross-compiling from macOS or Linux with the MinGW-w64 toolchain.
+        export CC="x86_64-w64-mingw32-gcc" CXX="x86_64-w64-mingw32-g++"
+        host_flags=(--host=x86_64-w64-mingw32)
+        strip_tool="x86_64-w64-mingw32-strip"
+        ;;
+    esac
     ;;
   *) echo "Unsupported target ${target}" >&2; exit 1 ;;
 esac
@@ -121,8 +136,10 @@ build_clustalo() {
     # OpenMP is left out so the binary needs no extra runtime library.
     CFLAGS="$cflags" CXXFLAGS="$cflags" CPPFLAGS="-I${prefix}/include" LDFLAGS="-L${prefix}/lib ${ldflags}" \
       ./configure --prefix="$prefix" --disable-openmp --disable-shared --enable-static ${host_flags[@]+"${host_flags[@]}"}
-    make -j"$jobs"
-    make install
+    # libtool drops a plain -static at link time; -all-static is its spelling for a fully
+    # static program (only set for Linux and Windows, where ldflags asks for static linking).
+    make -j"$jobs" LDFLAGS="-L${prefix}/lib ${ldflags:+-all-static}"
+    make install LDFLAGS="-L${prefix}/lib ${ldflags:+-all-static}"
   )
 
   local output="${output_root}/clustalo"
@@ -130,7 +147,7 @@ build_clustalo() {
   mkdir -p "$output"
   cp "${prefix}/bin/clustalo${exe}" "${output}/clustalo${exe}"
   chmod 755 "${output}/clustalo${exe}"
-  strip "${output}/clustalo${exe}" 2>/dev/null || true
+  "$strip_tool" "${output}/clustalo${exe}" 2>/dev/null || true
   cp "${clustalo_src}/COPYING" "${output}/COPYING"
   cp "${argtable_src}/COPYING" "${output}/COPYING.argtable2"
   {
@@ -153,12 +170,21 @@ build_muscle() {
   local cxxflags="-O3 -DNDEBUG -Wno-unknown-pragmas -w"
   local muscle_ldflags=""
   if [ "$target" = win32-x64 ]; then
-    # MinGW's libgomp and winpthreads link statically, so threads need no extra DLL.
+    muscle_ldflags="-static"
+    # Upstream builds Windows with MSVC only, and its "#ifdef _MSC_VER" branches are really
+    # "on Windows" branches (windows.h, psapi, io.h), which MinGW-w64 provides as well.
+    perl -pi -e 's/\b_MSC_VER\b/_WIN32/g' "${muscle_src}"/src/*.cpp "${muscle_src}"/src/*.h
+    # Its 64-bit fseeko() shim for MSVC would overload MinGW's own fseeko(); keep it private.
+    perl -0pi -e 's/int fseeko\(FILE \*stream, off_t offset, int whence\)/static int muscle_fseeko(FILE *stream, off_t offset, int whence)/; s/(#define ftello\(fm\))/#define fseeko muscle_fseeko\n$1/' "${muscle_src}/src/myutils.cpp"
+  fi
+  if [ "$muscle_openmp" = true ]; then
+    # MSYS2's libgomp and winpthreads link statically, so threads need no extra DLL.
     cxxflags="${cxxflags} -fopenmp"
-    muscle_ldflags="-static -fopenmp"
+    muscle_ldflags="${muscle_ldflags} -fopenmp"
   else
-    # No OpenMP runtime can be linked portably for both Mac architectures, so MUSCLE runs
-    # single-threaded there: the pragmas are ignored and omp.h is a serial stand-in.
+    # No OpenMP runtime can be linked portably for both Mac architectures (nor from a MinGW
+    # cross toolchain without libgomp), so MUSCLE runs single-threaded there: the pragmas are
+    # ignored and omp.h is a serial stand-in.
     mkdir -p "${work}/serial-omp"
     cat > "${work}/serial-omp/omp.h" <<'EOF'
 #pragma once
@@ -192,11 +218,15 @@ EOF
   mkdir -p "$output"
   cp "${work}/muscle${exe}" "${output}/muscle${exe}"
   chmod 755 "${output}/muscle${exe}"
-  strip "${output}/muscle${exe}" 2>/dev/null || true
+  "$strip_tool" "${output}/muscle${exe}" 2>/dev/null || true
   cp "${muscle_src}/LICENSE" "${output}/LICENSE"
   {
-    echo "MUSCLE ${MUSCLE_VERSION}, built from ${MUSCLE_URL} without source changes."
-    if [ "$target" != win32-x64 ]; then echo "Built without OpenMP, so it runs single-threaded."; fi
+    if [ "$target" = win32-x64 ]; then
+      echo "MUSCLE ${MUSCLE_VERSION}, built from ${MUSCLE_URL}. Changes: _MSC_VER tests replaced by _WIN32 so MinGW-w64 takes upstream's Windows code paths, and the MSVC fseeko() shim in myutils.cpp renamed to muscle_fseeko."
+    else
+      echo "MUSCLE ${MUSCLE_VERSION}, built from ${MUSCLE_URL} without source changes."
+    fi
+    if [ "$muscle_openmp" != true ]; then echo "Built without OpenMP, so it runs single-threaded."; fi
   } > "${output}/SOURCE.txt"
   echo "Built MUSCLE ${MUSCLE_VERSION} for ${target}"
 }

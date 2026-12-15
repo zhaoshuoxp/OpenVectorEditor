@@ -180,6 +180,25 @@ test("draws Export with an outgoing arrow and Import with an incoming one", asyn
   expect(await arrowTip("downloadTool")).toBeLessThan(await arrowTip("importTool"));
 });
 
+test("keeps updater errors out of the window and shows only a short notice", async () => {
+  const sendStatus = (status: unknown) => application.evaluate(({ BrowserWindow }, value) => {
+    BrowserWindow.getAllWindows()[0]!.webContents.send("desktop:update-status", value);
+  }, status);
+  const notification = page.locator("#notification");
+
+  await sendStatus({ state: "checking" });
+  await sendStatus({ state: "not-available" });
+  await expect(notification).toBeHidden();
+
+  await sendStatus({ state: "error", message: `HttpError: 404 ${"x".repeat(4000)} at createHttpError (httpExecutor.js:53:12)` });
+  await expect(notification).toBeVisible();
+  await expect(notification).toContainText("could not be downloaded");
+  await expect(notification).not.toContainText("HttpError");
+  expect((await notification.innerText()).length).toBeLessThan(200);
+  await notification.getByRole("button", { name: "Dismiss update notification" }).click();
+  await expect(notification).toBeHidden();
+});
+
 test("persists the theme choice and follows the system setting", async () => {
   const themeSwitch = page.getByRole("radiogroup", { name: "Theme" });
   const nativeThemeSource = () => application.evaluate(({ nativeTheme }) => nativeTheme.themeSource);

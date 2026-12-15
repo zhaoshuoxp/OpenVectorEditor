@@ -18,51 +18,75 @@ export async function canonicalPath(filePath: string): Promise<string> {
   }
 }
 
-export async function readSequenceFile(filePath: string): Promise<SequenceDocument> {
+/** Formats bio-parsers reads as raw bytes rather than text. */
+const binaryExtensions = new Set([".dna", ".prot", ".ab1", ".geneious"]);
+
+/**
+ * Text as bio-parsers expects it: without a byte-order mark and with "\n" line endings.
+ * Files saved with classic Mac "\r" endings otherwise read as a single line, so a FASTA file
+ * became one long name with no sequence and a GenBank file lost its sequence and features.
+ */
+export function normalizeSequenceText(text: string): string {
+  return text.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
+}
+
+/**
+ * Hands file bytes to bio-parsers in a form its binary readers accept. In Node it checks
+ * Buffer.isBuffer() from its own bundled "buffer" polyfill, which rejects Node's Buffer, and
+ * then copies `input.buffer` by length; an ArrayBuffer has no length, so SnapGene and AB1
+ * files were read as zero bytes and always failed to open. An object whose `buffer` is the
+ * Node Buffer takes the copy path with the real bytes.
+ */
+function binaryParserInput(data: Buffer): { buffer: Buffer } {
+  return { buffer: data };
+}
+
+function parseJsonDocuments(data: Buffer): SequenceDocument[] | null {
+  try {
+    const parsed = JSON.parse(normalizeSequenceText(data.toString("utf8"))) as SequenceDocument | SequenceDocument[];
+    const documents = Array.isArray(parsed) ? parsed : [parsed];
+    return documents.every((document) =>
+      typeof document.sequence === "string" || typeof document.proteinSequence === "string"
+    ) ? documents : null;
+  } catch {
+    // Let the compatible parser provide the useful error.
+    return null;
+  }
+}
+
+async function parseSequenceDocuments(filePath: string): Promise<SequenceDocument[]> {
   const resolvedPath = await canonicalPath(filePath);
   const data = await fs.readFile(resolvedPath);
   const fileName = path.basename(resolvedPath);
+  const extension = path.extname(fileName).toLowerCase();
 
-  if (path.extname(fileName).toLowerCase() === ".json") {
-    try {
-      const parsed = JSON.parse(data.toString("utf8")) as SequenceDocument;
-      if (typeof parsed.sequence === "string" || typeof parsed.proteinSequence === "string") {
-        return parsed;
-      }
-    } catch {
-      // Fall through so bio-parsers can report compatible parser errors.
-    }
+  if (extension === ".json") {
+    const documents = parseJsonDocuments(data);
+    if (documents) return documents;
   }
 
   const { anyToJson } = await parserModule();
-  const results = await anyToJson(data, { fileName });
-  const document = results[0]?.parsedSequence;
-  if (!document) {
-    throw new Error(`No sequence could be parsed from ${fileName}.`);
+  const input = binaryExtensions.has(extension)
+    ? binaryParserInput(data)
+    : normalizeSequenceText(data.toString("utf8"));
+  const results = await anyToJson(input, { fileName });
+  const documents = results
+    .filter((result) => result.success !== false)
+    .map((result) => result.parsedSequence)
+    .filter((document): document is SequenceDocument => Boolean(document));
+  if (!documents.length) {
+    const reason = results.flatMap((result) => result.messages ?? []).find(Boolean);
+    throw new Error(`No sequence could be parsed from ${fileName}${reason ? `: ${reason}` : "."}`);
   }
-  return document;
+  return documents;
+}
+
+export async function readSequenceFile(filePath: string): Promise<SequenceDocument> {
+  return (await parseSequenceDocuments(filePath))[0]!;
 }
 
 export async function readSequenceFiles(filePath: string): Promise<SequenceDocument[]> {
-  const resolvedPath = await canonicalPath(filePath);
-  const data = await fs.readFile(resolvedPath);
-  const fileName = path.basename(resolvedPath);
-  if (path.extname(fileName).toLowerCase() === ".json") {
-    try {
-      const parsed = JSON.parse(data.toString("utf8")) as SequenceDocument | SequenceDocument[];
-      const documents = Array.isArray(parsed) ? parsed : [parsed];
-      if (documents.every((document) =>
-        typeof document.sequence === "string" || typeof document.proteinSequence === "string"
-      )) return documents;
-    } catch {
-      // Let the compatible parser provide the useful error below.
-    }
-  }
-  const { anyToJson } = await parserModule();
-  const results = await anyToJson(data, { fileName });
-  const documents = results.map((result) => result.parsedSequence).filter(Boolean);
-  if (!documents.length) throw new Error(`No sequence could be parsed from ${fileName}.`);
-  return documents;
+  return parseSequenceDocuments(filePath);
 }
 
 export async function formatSequenceDocument(

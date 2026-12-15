@@ -7,6 +7,10 @@
 - The Export and Import toolbar icons are swapped so Export shows an arrow leaving the tray and Import one entering it.
 - Restyled the interface after classic desktop sequence editors such as SnapGene: grey gradient window chrome, colour-coded toolbar icons with captions (Save, Enzymes, Features, Align, Primers, ...), view tabs along the bottom of each pane, square-cornered menus with light-blue highlights, pale-yellow tooltips, gridded data tables and dialog-style tool panels, in both light and dark themes.
 - Map labels now use a proportional sans-serif font, and restriction enzyme names are drawn in plain dark text instead of salmon italics.
+- Fixed opening SnapGene (`.dna`, `.prot`) and ABI chromatogram (`.ab1`) files, which always failed with "No sequence could be parsed" when opened from File > Open, by double-clicking or by dropping a file on the Dock icon.
+- FASTA and GenBank files saved with classic Mac (CR) line endings or a UTF-8 byte-order mark now open correctly instead of producing an empty sequence.
+- A failed update check no longer fills the left pane with the raw HTTP error and stack trace (seen on macOS 2.2.0 at every launch). Failed checks are only logged, and a failed download shows a one-line notice pointing to the Releases page.
+- The bundled Clustal Omega and MUSCLE builds are statically linked on Windows and Linux, so they do not depend on compiler runtime libraries that are missing on users' machines.
 - Fixed alignments doing nothing visible: the finished alignment now opens as its own closable editor tab, labelled with its alignment type.
 - Saving, restoring a revision or auto-annotating no longer resets the editor tabs, so open alignment results stay open.
 - On Windows and Linux the native menu bar is no longer drawn inside the window above the editor's own File/Edit/View menu. Its keyboard shortcuts keep working, and the editor's File menu gains New Window and Open… entries.
