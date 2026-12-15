@@ -1,0 +1,108 @@
+name: Publish release from a run
+
+# Publishes the packages a manual Release run already built and tested, without rebuilding.
+# Run the Release workflow on a branch, merge that exact commit into main, then start this
+# workflow with the run's ID (the number at the end of its URL).
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: ID of a successful manual Release run
+        required: true
+        type: string
+      replace:
+        description: Replace an existing release and tag of the same version
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: publish-release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_ID: ${{ inputs.run_id }}
+      REPLACE: ${{ inputs.replace }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22.12.0
+      - name: Check the run
+        id: run
+        shell: bash
+        run: |
+          [[ "$RUN_ID" =~ ^[0-9]+$ ]] || { echo "run_id must be a number" >&2; exit 1; }
+          read -r workflow event conclusion sha < <(gh run view "$RUN_ID" \
+            --json workflowName,event,conclusion,headSha -q '"\(.workflowName) \(.event) \(.conclusion) \(.headSha)"')
+          if [[ "$workflow" != "Release" || "$event" != "workflow_dispatch" ]]; then
+            echo "Run $RUN_ID is not a manual Release run ($workflow, $event)." >&2; exit 1
+          fi
+          [[ "$conclusion" == "success" ]] || { echo "Run $RUN_ID did not succeed ($conclusion)." >&2; exit 1; }
+          git merge-base --is-ancestor "$sha" origin/main || {
+            echo "Commit $sha built by run $RUN_ID is not on main yet; merge it first." >&2; exit 1
+          }
+          version="$(git show "$sha:package.json" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).version))')"
+          echo "Publishing v$version from run $RUN_ID (commit $sha)"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v7
+        with:
+          name: release-all-platforms
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+          path: published
+      - name: Check the packages against their update metadata
+        shell: bash
+        run: |
+          ls -lh published/release-assets
+          node -e '
+            const fs = require("fs"), crypto = require("crypto"), path = require("path");
+            const dir = "published/release-assets";
+            let problems = 0;
+            for (const yml of fs.readdirSync(dir).filter((name) => /^latest.*\.yml$/.test(name))) {
+              const text = fs.readFileSync(path.join(dir, yml), "utf8");
+              for (const [, url, sha512] of text.matchAll(/- url: (\S+)\n\s+sha512: (\S+)/g)) {
+                const actual = crypto.createHash("sha512").update(fs.readFileSync(path.join(dir, url))).digest("base64");
+                if (actual !== sha512) { console.error(`${url} does not match ${yml}`); problems += 1; }
+              }
+            }
+            if (problems) process.exit(1);
+            console.log("Every package matches its update metadata.");
+          '
+      - name: Publish the GitHub Release
+        shell: bash
+        env:
+          SHA: ${{ steps.run.outputs.sha }}
+          TAG: ${{ steps.run.outputs.tag }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            [[ "$REPLACE" == "true" ]] || { echo "Release $TAG already exists; rerun with replace to overwrite it." >&2; exit 1; }
+            gh release delete "$TAG" --yes
+          fi
+          existing="$(git ls-remote --tags origin "refs/tags/$TAG" | cut -f1)"
+          if [[ -n "$existing" && "$existing" != "$SHA" ]]; then
+            [[ "$REPLACE" == "true" ]] || { echo "Tag $TAG points at $existing, not $SHA; rerun with replace to move it." >&2; exit 1; }
+            git push origin ":refs/tags/$TAG"
+          fi
+          # A tag created with the workflow token does not trigger the tag-push Release workflow,
+          # so nothing is rebuilt.
+          gh release create "$TAG" published/release-assets/* \
+            --target "$SHA" \
+            --notes-file published/release-notes.md \
+            --title "OpenVectorEditor $TAG"
+          gh release view "$TAG" --json url,assets -q '.url, (.assets[] | .name)'

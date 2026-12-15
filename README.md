@@ -35,6 +35,8 @@ Each file name states its platform, architecture and format. The `latest.yml`, `
 
 The Release workflow can be run manually to produce downloadable Actions artifacts without publishing. Pushing a version tag matching `package.json` (for example, `v2.3.0`) builds every platform and publishes one GitHub Release with these files and a download table followed by that version's CHANGELOG entry.
 
+To release without building twice, run the Release workflow manually on a branch, merge that exact commit into `main` once it passes, then start the **Publish release from a run** workflow with that run's ID (the number at the end of its URL). It checks the run succeeded and its commit is on `main`, verifies every package against its update metadata, tags that commit `v<version>` and publishes the run's files and release notes. Tick *replace* to overwrite an existing release and tag of the same version. A tag created this way does not start another build.
+
 ### Opening an unsigned macOS build
 
 Release artifacts are unsigned unless the repository's Apple signing secrets are configured. If macOS blocks the application after you have downloaded it from this repository's GitHub Releases page and verified its SHA-256 digest (shown next to each file on the release page), move the application to `/Applications`, then remove its quarantine attribute:
