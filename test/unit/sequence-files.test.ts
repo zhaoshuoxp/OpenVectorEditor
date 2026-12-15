@@ -143,7 +143,11 @@ describe("sequence file parsing", () => {
     // An indented header is still a header, and I is inosine in a nucleotide sequence.
     expect(looksLikeProteinFasta("  >example sequence FLEQ\nACGTACGT\n")).toBe(false);
     expect(looksLikeProteinFasta(">probe\nACGTIACGT\n")).toBe(false);
+    expect(looksLikeProteinFasta(">probe\nACGTACGTACGT\nACI\n")).toBe(false);
     expect(looksLikeProteinFasta(">pep\nMKKLI\n")).toBe(true);
+    // No E, F, L, P or Q here, but too few plain bases for the I to be inosine.
+    expect(looksLikeProteinFasta(">pep\nMASKVHRGIVG\n")).toBe(true);
+    expect(looksLikeProteinFasta("MSKGEELFTG\n")).toBe(true);
   });
 
   it("says when DNA records were opened as proteins because the file also holds proteins", async () => {

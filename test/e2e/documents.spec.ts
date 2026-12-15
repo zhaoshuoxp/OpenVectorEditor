@@ -267,7 +267,15 @@ test("saving as BED exports the annotations and keeps the window on its own file
   expect(await fs.readFile(path.join(directory, "regions.bed"), "utf8")).toContain("KEPT");
   await expect(page).toHaveTitle(/pA11990$/);
 
-  // Still unsaved, and Save still goes to the GenBank file without asking.
+  // Still unsaved: closing asks, and Cancel keeps the window.
+  await application.evaluate(() => {
+    (globalThis as unknown as { promptAnswer: number }).promptAnswer = 2;
+  });
+  await closeWindow(application);
+  await expect.poll(() => mainState(application, "prompts")).toHaveLength(1);
+  expect(await windowCount(application)).toBe(1);
+
+  // Save still goes to the GenBank file without asking.
   await save(page);
   await expect(toast(page, /Sequence saved to .*work\.gb/)).toBeVisible();
   expect(await mainState(application, "saveDialogs")).toBe(1);

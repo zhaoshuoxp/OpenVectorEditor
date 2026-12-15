@@ -40,13 +40,17 @@ export function parserFileName(fileName: string): string {
 
 /**
  * True when FASTA text holds amino acids: E, F, L, P, Q, J, O and Z are not nucleotide codes.
- * Parsed as DNA, bio-parsers silently deletes those letters and keeps the rest. "I" is left
- * out because it also stands for inosine in nucleotide sequences. Header lines may be indented.
+ * Parsed as DNA, bio-parsers silently deletes those letters and keeps the rest. "I" also stands
+ * for inosine in nucleotide sequences, so it counts only in a record that is not mostly bases.
+ * Header lines may be indented.
  */
 export function looksLikeProteinFasta(text: string): boolean {
-  return text.split("\n").some((rawLine) => {
-    const line = rawLine.trim();
-    return !line.startsWith(">") && !line.startsWith(";") && /[EFLPQJOZ]/i.test(line);
+  // Text before the first header counts as a record: a FASTA file may hold a bare sequence.
+  return text.split(/^[ \t]*>/m).some((record, index) => {
+    const lines = record.split("\n").slice(index === 0 ? 0 : 1);
+    const letters = lines.filter((line) => !line.trim().startsWith(";")).join("").replace(/[^a-z]/gi, "");
+    if (/[EFLPQJOZ]/i.test(letters)) return true;
+    return /I/i.test(letters) && letters.replace(/[^ACGTUN]/gi, "").length / letters.length <= 0.7;
   });
 }
 

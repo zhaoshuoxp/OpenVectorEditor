@@ -164,6 +164,7 @@ export function App() {
   /** Writes the document through the main process. False when cancelled or when it failed. */
   async function saveDocument(mode: "save" | "saveAs", document: SequenceDocument): Promise<boolean> {
     let result;
+    const tokenAtRequest = sessionRef.current?.contentToken();
     try {
       result = await window.desktopApi.saveDocument({ mode, document });
     } catch (error) {
@@ -181,8 +182,13 @@ export function App() {
       ...document,
       ...(result.documentName ? { name: result.documentName } : {})
     };
-    sessionRef.current?.updateDocument(savedDocument);
-    sessionRef.current?.markSaved();
+    // An edit made while the file was being written (the Save As dialog can stay open for a
+    // while) is newer than what was saved: it stays in the editor and still counts as unsaved.
+    const editedMeanwhile = sessionRef.current?.contentToken() !== tokenAtRequest;
+    if (!editedMeanwhile) {
+      sessionRef.current?.updateDocument(savedDocument);
+      sessionRef.current?.markSaved();
+    }
     // The main process cleared its flag when it wrote the file. Reporting again keeps the two
     // in step, so an edit made right after the save is not mistaken for "still saved".
     reportEditedRef.current?.(true);
@@ -191,7 +197,7 @@ export function App() {
       ? { document: savedDocument, ...(result.filePath ? { filePath: result.filePath } : {}) }
       : current
     );
-    setTitle(savedDocument.name);
+    if (!editedMeanwhile) setTitle(savedDocument.name);
     notifySuccess(`Sequence saved to ${result.filePath ?? "file"}`);
     if (result.warning) notifyWarning(result.warning);
     return true;

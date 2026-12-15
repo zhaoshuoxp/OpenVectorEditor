@@ -20,6 +20,8 @@ interface WorkerResponse {
 export class AlignmentService {
   private readonly activeWorkers = new Set<Worker>();
   private readonly cancelledWorkers = new WeakSet<Worker>();
+  /** Counts cancellations, so one that lands between two aligner runs still stops the job. */
+  private cancellations = 0;
 
   public constructor(
     private readonly workerPath = path.join(__dirname, "alignment-worker.cjs"),
@@ -73,6 +75,7 @@ export class AlignmentService {
   }
 
   public cancelAll(): void {
+    this.cancellations += 1;
     for (const worker of this.activeWorkers) {
       this.cancelledWorkers.add(worker);
       void worker.terminate();
@@ -91,8 +94,10 @@ export class AlignmentService {
     }
     if (!this.externalAligners) throw new Error(`The ${method} aligner is not configured.`);
     const aligned: string[][] = [];
+    const cancellations = this.cancellations;
     for (const group of groups) {
       aligned.push(await this.externalAligners.align(method, group, request.options));
+      if (this.cancellations !== cancellations) throw new Error("The alignment was cancelled.");
     }
     return aligned;
   }
@@ -136,14 +141,19 @@ export interface BiomsaInput {
 }
 
 /**
- * The sequences as BioMSA can score them. Its own type detection reads an ambiguity code such
- * as B, or an RNA containing N, as protein and then refuses to mix it with the reference, and
- * it misaligns ambiguity codes other than N. So the type is decided here and letters it has no
+ * The sequences as BioMSA can score them. BioMSA encodes every sequence with its own type
+ * detection, whatever type it is told: only plain ACGT, optionally with N, is read as DNA, so
+ * an RNA containing N or an ambiguity code such as B is encoded as protein and then misaligned
+ * or refused. So the type is decided here, RNA is written as DNA and letters BioMSA has no
  * score for become N (or X in proteins); restoreResidues() puts the real letters back.
  */
 export function biomsaInput(group: string[]): BiomsaInput {
-  if (group.every(looksNucleic)) {
-    return { type: "nucleic", sequences: group.map((sequence) => sequence.toUpperCase().replace(/[^ACGTU]/g, "N")) };
+  // One mostly-plain sequence settles it: a degenerate primer next to its template is DNA too.
+  if (group.every(isNucleotideSequence) && group.some(mostlyPlainBases)) {
+    return {
+      type: "nucleic",
+      sequences: group.map((sequence) => sequence.toUpperCase().replace(/U/g, "T").replace(/[^ACGT]/g, "N"))
+    };
   }
   return {
     type: "amino",
@@ -151,9 +161,8 @@ export function biomsaInput(group: string[]): BiomsaInput {
   };
 }
 
-/** Nucleotide codes only, and mostly plain bases: a peptide such as "MASKVHR" also fits the codes. */
-function looksNucleic(sequence: string): boolean {
-  if (!isNucleotideSequence(sequence)) return false;
+/** A peptide such as "MASKVHR" is spelled with nucleotide codes too, but few of them are bases. */
+function mostlyPlainBases(sequence: string): boolean {
   const plain = sequence.replace(/[^ACGTUN]/gi, "").length;
   return plain / sequence.length > 0.7;
 }

@@ -50,6 +50,8 @@ export interface EditorSession {
   /** True while the editor holds changes made since it was mounted or last marked as saved. */
   isDirty(): boolean;
   markSaved(): void;
+  /** Changes whenever the document does, so two calls can tell whether it was edited between them. */
+  contentToken(): string;
   addAlignment(alignment: AlignmentResult): void;
   setAxisFontScalePercent(percent: AxisFontScale): void;
   refreshMenus(): void;
@@ -294,10 +296,12 @@ export class TeselagenOveAdapter implements EditorEngine {
     let savedStateId: unknown;
     // Documents pushed in from outside (auto-annotate, restore) bypass OVE's edit tracking.
     let replacedSinceSave = false;
+    let replacements = 0;
     let hasMounted = false;
     const updateDocument = (document: SequenceDocument, clearHistory = false): void => {
       currentOptions = { ...currentOptions, document };
       replacedSinceSave = hasMounted;
+      replacements += 1;
       // Panels are laid out once; later updates (save, restore, auto-annotate) keep the tabs
       // the user arranged, including open alignment results.
       const panelsShown = hasMounted ? undefined : buildPanelsShown(document);
@@ -335,6 +339,7 @@ export class TeselagenOveAdapter implements EditorEngine {
         replacedSinceSave = false;
         savedStateId = stateId();
       },
+      contentToken: () => `${replacements}:${String(stateId())}`,
       addAlignment: (alignment) => {
         instance.addAlignment({
           id: alignment.id,

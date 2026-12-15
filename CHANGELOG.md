@@ -1,9 +1,9 @@
 # Changelog
 
-## Unreleased
+## 2.3.1
 
 - File dialogs remember the folder you used last: File > Open, Save and Save As for a new document, Add Files in the Alignment panel and the Export commands all start there, also after restarting the app.
-- Closing a window, quitting or reloading now asks whether to save a sequence with unsaved changes (Save, Don't Save, Cancel) instead of discarding it. On macOS the window's close button shows the unsaved dot.
+- Closing a window or quitting now asks whether to save a sequence with unsaved changes (Save, Don't Save, Cancel) instead of discarding it, and reloading a window asks before discarding them. On macOS the window's close button shows the unsaved dot.
 - Fixed Auto Annotate: "Add" failed with "is not iterable" and added nothing. A palindromic sequence such as GAATTC is annotated once instead of once per strand.
 - Save no longer overwrites a file with a format it cannot write. SnapGene (`.dna`, `.prot`), GFF, ABI traces and other read-only formats open as a copy, and Save asks for a new GenBank file next to the original; previously the original was replaced with GenBank text under its old extension.
 - A file with several sequences (multi-record FASTA or GenBank) opens its first sequence as a copy and says so, so Save can no longer replace the whole file with that one record.
@@ -24,11 +24,12 @@
 - Cancelling a primer design or an alignment says it was cancelled instead of "exited with code null" or "was stopped (SIGTERM)".
 - A sequence name containing `/`, `:` or other characters that are not allowed in file names no longer produces a broken suggestion in the Save dialog.
 - Version History shows protein lengths in aa.
-- On macOS, Cmd+A, Cmd+Z and Shift+Cmd+Z work again in text boxes such as the Primer Design template and the annotation list.
+- On macOS, Cmd+A, Cmd+Z and Shift+Cmd+Z work again in text boxes such as the Primer Design template and the annotation list. Outside a text box they are left to the sequence editor.
 - A window showing the first record of a multi-record GenBank file no longer suggests that same file when saving, which would have replaced every record with one.
-- The built-in aligner (BioMSA) aligns DNA containing ambiguity codes such as B or R, and RNA containing N, instead of failing with "All sequences must be of same type"; the original letters are kept in the result. A reverse-complemented RNA read stays RNA.
-- An edit made immediately after saving is no longer missed by the unsaved-changes check, and a window that imported another sequence lets go of the file it was a copy of, so that file can be opened again.
+- The built-in aligner (BioMSA) aligns DNA and RNA containing N or other ambiguity codes such as B or R, RNA against DNA, and degenerate primers against their template, instead of failing with "All sequences must be of same type" or misplacing them; the original letters are kept in the result. A reverse-complemented RNA read stays RNA.
+- An edit made immediately after saving is no longer missed by the unsaved-changes check, an edit made while the Save dialog is open is kept and still counts as unsaved, and a window that imported another sequence lets go of the file it was a copy of, so that file can be opened again.
 - A DNA FASTA file with an indented header line or with inosine (I) is no longer opened as a protein.
+- Cancelling an alignment with MAFFT, MUSCLE or Clustal Omega between two reads now stops it instead of starting the next read.
 - A FASTA file that mixes protein and DNA or RNA sequences is still opened as proteins, but now says how many of its sequences look like DNA or RNA and why they were read as proteins.
 - New windows are offset from the current one instead of covering it exactly, cancelling Save As no longer marks the document as saved, and temporary files are removed when a save fails.
 
