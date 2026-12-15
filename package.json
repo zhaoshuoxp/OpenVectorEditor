@@ -1,6 +1,6 @@
 {
   "name": "ove-electron",
-  "version": "2.3.1",
+  "version": "2.4.0",
   "description": "An independent cross-platform desktop application powered by Open Vector Editor",
   "desktopName": "OpenVectorEditor.desktop",
   "main": "dist/main/main.cjs",
@@ -62,6 +62,7 @@
   "dependencies": {
     "@teselagen/bio-parsers": "0.4.37",
     "@teselagen/ove": "0.8.42",
+    "@teselagen/sequence-utils": "0.3.42",
     "biomsa": "0.2.4",
     "electron-updater": "6.8.9",
     "electron-window-state": "5.0.3",

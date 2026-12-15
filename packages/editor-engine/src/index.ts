@@ -18,6 +18,7 @@ export const AXIS_FONT_SCALE_VALUES = [33, 50, 75, 100, 125, 150, 200] as const;
 export type AxisFontScale = (typeof AXIS_FONT_SCALE_VALUES)[number];
 export type AuxiliaryTool =
   | "primer-design"
+  | "clone-wizard"
   | "alignment"
   | "version-history"
   | "auto-annotate-features"
@@ -182,17 +183,27 @@ function makeMenuFilter(options: EditorMountOptions) {
 
     const toolsMenu = menu.find((item) => item.text === "Tools");
     if (toolsMenu?.submenu) {
-      const primerItem: MenuItemDefinition = {
-        oveElectronItem: "primer-design",
-        text: "Primer Design",
-        shouldDismissPopover: true,
-        onClick: () => options.onOpenTool("primer-design")
-      };
-      const existing = toolsMenu.submenu.findIndex(
-        (item) => isMenuItem(item) && item.oveElectronItem === "primer-design"
-      );
-      if (existing >= 0) toolsMenu.submenu[existing] = primerItem;
-      else toolsMenu.submenu.push(primerItem);
+      const items: MenuItemDefinition[] = [
+        {
+          oveElectronItem: "primer-design",
+          text: "Primer Design",
+          shouldDismissPopover: true,
+          onClick: () => options.onOpenTool("primer-design")
+        },
+        {
+          oveElectronItem: "clone-wizard",
+          text: "Clone Wizard",
+          shouldDismissPopover: true,
+          onClick: () => options.onOpenTool("clone-wizard")
+        }
+      ];
+      for (const item of items) {
+        const existing = toolsMenu.submenu.findIndex(
+          (entry) => isMenuItem(entry) && entry.oveElectronItem === item.oveElectronItem
+        );
+        if (existing >= 0) toolsMenu.submenu[existing] = item;
+        else toolsMenu.submenu.push(item);
+      }
     }
     return menu;
   };

@@ -5,6 +5,7 @@ describe("local tool registry", () => {
   it("registers toolbar and menu tools behind stable identifiers", () => {
     expect([...TOOL_REGISTRY.keys()]).toEqual([
       "primer-design",
+      "clone-wizard",
       "alignment",
       "version-history",
       "auto-annotate-features",
@@ -13,5 +14,6 @@ describe("local tool registry", () => {
     ]);
     expect(TOOL_REGISTRY.get("primer-design")?.toolbarTool).toBe("oligoTool");
     expect(TOOL_REGISTRY.get("alignment")?.toolbarTool).toBe("alignmentTool");
+    expect(TOOL_REGISTRY.get("clone-wizard")?.label).toBe("Clone Wizard");
   });
 });

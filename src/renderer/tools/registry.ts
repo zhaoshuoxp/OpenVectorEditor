@@ -3,6 +3,7 @@ import type { DocumentRevision, SequenceDocument } from "@ove/contracts";
 import type { AuxiliaryTool, EditorSession } from "@ove/editor-engine";
 import { AlignmentPanel } from "./AlignmentPanel";
 import { AutoAnnotatePanel } from "./AutoAnnotatePanel";
+import { CloneWizardPanel } from "./CloneWizardPanel";
 import { PrimerDesignPanel } from "./PrimerDesignPanel";
 import { VersionHistoryPanel } from "./VersionHistoryPanel";
 
@@ -34,6 +35,17 @@ const definitions: ToolDefinition[] = [
       selection: session.getSelection(),
       design: (request) => window.desktopApi.designPrimers(request),
       cancel: () => window.desktopApi.cancelPrimerDesign(),
+      close
+    })
+  },
+  {
+    id: "clone-wizard",
+    label: "Clone Wizard",
+    toolbarTool: null,
+    render: ({ document, close }) => createElement(CloneWizardPanel, {
+      document,
+      designPrimers: (request) => window.desktopApi.designPrimers(request),
+      openClone: (cloned, notices) => window.desktopApi.openDocumentInNewWindow({ document: cloned, notices }),
       close
     })
   },

@@ -36,13 +36,14 @@ export class Primer3Service {
   }
 
   public buildInput(request: PrimerDesignRequest): string {
-    const pickLeft = request.task === "both" || request.task === "forward";
-    const pickRight = request.task === "both" || request.task === "reverse";
+    const cloning = request.task === "cloning";
+    const pickLeft = cloning || request.task === "both" || request.task === "forward";
+    const pickRight = cloning || request.task === "both" || request.task === "reverse";
     const configPath = this.getConfigPath();
     const lines = [
       `SEQUENCE_ID=${request.sequenceId || "ove_primer_design"}`,
       `SEQUENCE_TEMPLATE=${request.sequence}`,
-      "PRIMER_TASK=generic",
+      `PRIMER_TASK=${cloning ? "pick_cloning_primers" : "generic"}`,
       `PRIMER_PICK_LEFT_PRIMER=${pickLeft ? 1 : 0}`,
       `PRIMER_PICK_RIGHT_PRIMER=${pickRight ? 1 : 0}`,
       "PRIMER_PICK_INTERNAL_OLIGO=0",
@@ -59,8 +60,18 @@ export class Primer3Service {
       `PRIMER_MAX_GC=${request.gc.max}`
     ];
 
+    if (cloning) {
+      // A cloning primer has to start at the end of the insert, so Primer3 can only choose how
+      // long it is. Its default hairpin and self-binding limits would reject every candidate at
+      // that one position and return nothing; the values are reported with each primer instead.
+      lines.push(
+        "PRIMER_MAX_HAIRPIN_TH=70",
+        "PRIMER_MAX_SELF_ANY_TH=70",
+        "PRIMER_MAX_SELF_END_TH=70"
+      );
+    }
     if (configPath) lines.push(`PRIMER_THERMODYNAMIC_PARAMETERS_PATH=${configPath}`);
-    if (pickLeft && pickRight) lines.push(`PRIMER_PRODUCT_SIZE_RANGE=${request.productSizeRange}`);
+    if (!cloning && pickLeft && pickRight) lines.push(`PRIMER_PRODUCT_SIZE_RANGE=${request.productSizeRange}`);
     if (request.target) lines.push(`SEQUENCE_TARGET=${request.target.start},${request.target.length}`);
     if (request.includedRegion) {
       lines.push(
@@ -209,7 +220,8 @@ export function parsePrimer3Output(output: string): Omit<
             ...(values[`PRIMER_LEFT_${index}_TM`] ? { tm: values[`PRIMER_LEFT_${index}_TM`] } : {}),
             ...(values[`PRIMER_LEFT_${index}_GC_PERCENT`] ? { gc: values[`PRIMER_LEFT_${index}_GC_PERCENT`] } : {}),
             ...(typeof leftStart === "number" && Number.isFinite(leftStart) ? { start: leftStart + 1 } : {}),
-            ...(typeof leftLength === "number" && Number.isFinite(leftLength) ? { length: leftLength } : {})
+            ...(typeof leftLength === "number" && Number.isFinite(leftLength) ? { length: leftLength } : {}),
+            ...(values[`PRIMER_LEFT_${index}_HAIRPIN_TH`] ? { hairpin: values[`PRIMER_LEFT_${index}_HAIRPIN_TH`] } : {})
           }
         : null,
       reverse: reverseSequence
@@ -218,7 +230,8 @@ export function parsePrimer3Output(output: string): Omit<
             ...(values[`PRIMER_RIGHT_${index}_TM`] ? { tm: values[`PRIMER_RIGHT_${index}_TM`] } : {}),
             ...(values[`PRIMER_RIGHT_${index}_GC_PERCENT`] ? { gc: values[`PRIMER_RIGHT_${index}_GC_PERCENT`] } : {}),
             ...(typeof rightStart === "number" && Number.isFinite(rightStart) ? { start: rightStart + 1 } : {}),
-            ...(typeof rightLength === "number" && Number.isFinite(rightLength) ? { length: rightLength } : {})
+            ...(typeof rightLength === "number" && Number.isFinite(rightLength) ? { length: rightLength } : {}),
+            ...(values[`PRIMER_RIGHT_${index}_HAIRPIN_TH`] ? { hairpin: values[`PRIMER_RIGHT_${index}_HAIRPIN_TH`] } : {})
           }
         : null
     });

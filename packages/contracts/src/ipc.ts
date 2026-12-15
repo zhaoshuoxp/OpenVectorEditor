@@ -2,6 +2,7 @@ export const IPC_CHANNELS = {
   getLaunchContext: "desktop:get-launch-context",
   openFiles: "desktop:open-files",
   newWindow: "desktop:new-window",
+  openDocumentInNewWindow: "desktop:open-document-in-new-window",
   saveDocument: "desktop:save-document",
   designPrimers: "desktop:design-primers",
   cancelPrimerDesign: "desktop:cancel-primer-design",

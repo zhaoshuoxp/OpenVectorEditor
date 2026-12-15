@@ -50,6 +50,12 @@ export interface LaunchContext {
   notices?: string[];
 }
 
+export interface OpenDocumentRequest {
+  document: SequenceDocument;
+  /** Shown in the new window once it has loaded. */
+  notices?: string[];
+}
+
 export interface SaveDocumentRequest {
   document: SequenceDocument;
   mode: "save" | "saveAs";
@@ -77,7 +83,11 @@ export interface NumericRangePreference {
 export interface PrimerDesignRequest {
   sequence: string;
   sequenceId: string;
-  task: "both" | "forward" | "reverse";
+  /**
+   * "cloning" runs Primer3's pick_cloning_primers task: both primers start at the ends of the
+   * included region, which is what a primer that has to amplify a whole insert needs.
+   */
+  task: "both" | "forward" | "reverse" | "cloning";
   size: NumericRangePreference;
   tm: NumericRangePreference;
   gc: NumericRangePreference;
@@ -93,6 +103,8 @@ export interface PrimerResultItem {
   gc?: string;
   start?: number;
   length?: number;
+  /** Melting temperature of the strongest hairpin Primer3 found in this primer. */
+  hairpin?: string;
 }
 
 export interface PrimerDesignResult {
@@ -211,6 +223,8 @@ export interface DesktopApi {
   getLaunchContext(): Promise<LaunchContext>;
   openFiles(): Promise<void>;
   newWindow(): Promise<void>;
+  /** Shows a sequence the renderer built (a clone, for example) in a window of its own. */
+  openDocumentInNewWindow(request: OpenDocumentRequest): Promise<void>;
   saveDocument(request: SaveDocumentRequest): Promise<SaveDocumentResult>;
   designPrimers(request: PrimerDesignRequest): Promise<PrimerDesignResult>;
   cancelPrimerDesign(): Promise<void>;
@@ -250,6 +264,11 @@ export const sequenceDocumentSchema = z
   })
   .passthrough();
 
+export const openDocumentRequestSchema = z.object({
+  document: sequenceDocumentSchema,
+  notices: z.array(z.string().max(1_000)).max(20).optional()
+});
+
 export const saveDocumentRequestSchema = z.object({
   document: sequenceDocumentSchema,
   mode: z.enum(["save", "saveAs"])
@@ -259,7 +278,7 @@ export const primerDesignRequestSchema = z.object({
   // Both values are written into Primer3's line-based "TAG=value" input.
   sequence: z.string().min(20).max(2_000_000).regex(/^[ACGTN]+$/i, "Template may only contain A, C, G, T and N"),
   sequenceId: z.string().min(1).max(256).regex(/^[^\r\n]+$/, "Sequence id must be a single line"),
-  task: z.enum(["both", "forward", "reverse"]),
+  task: z.enum(["both", "forward", "reverse", "cloning"]),
   size: numericRangeSchema,
   tm: numericRangeSchema,
   gc: numericRangeSchema,

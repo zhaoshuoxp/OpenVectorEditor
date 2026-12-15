@@ -16,6 +16,7 @@ import { autoUpdater } from "electron-updater";
 import {
   alignmentRequestSchema,
   IPC_CHANNELS,
+  openDocumentRequestSchema,
   parseIpcRequest,
   preferencesPatchSchema,
   primerDesignRequestSchema,
@@ -24,6 +25,7 @@ import {
   type LaunchContext,
   type AlignmentRequest,
   type NativeCommand,
+  type OpenDocumentRequest,
   type PrimerDesignRequest,
   type SaveDocumentRequest,
   type SequenceDocument,
@@ -325,6 +327,15 @@ function registerIpcHandlers(): void {
   ipcMain.handle(IPC_CHANNELS.newWindow, async (event) => {
     getRecord(event);
     await createWindow({ document: { circular: true } });
+  });
+
+  ipcMain.handle(IPC_CHANNELS.openDocumentInNewWindow, async (event, input: unknown) => {
+    getRecord(event);
+    const request = parseIpcRequest(openDocumentRequestSchema, input) as OpenDocumentRequest;
+    await createWindow({
+      document: request.document,
+      ...(request.notices?.length ? { notices: request.notices } : {})
+    });
   });
 
   ipcMain.handle(IPC_CHANNELS.saveDocument, async (event, input: unknown) => {

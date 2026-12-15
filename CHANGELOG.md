@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.4.0
+
+- New: Tools > Clone Wizard builds a clone from the open vector in four steps — choose the cut sites, paste the insert, pick the primers, make the plasmid.
+- The wizard digests the open sequence with all 267 enzymes and lists every cutter with its recognition site, its positions and the end it leaves. Single digests (one enzyme) and double digests (two) are both supported; Type IIS enzymes are listed but cannot be chosen, since they cut away from their site.
+- It points out where the cloning sites sit. An annotated polylinker is used when the vector has one — a feature or part named MCS, polylinker or multiple cloning site — and otherwise the densest run of unique sites is reported as what it is. Sites in that region are marked in the table and offered first in both pickers, and a checkbox hides everything else.
+- An enzyme can be found by any name it goes by: a search for PaeR7I finds the XhoI row. Where several enzymes cut in the same place, the name a protocol would use is the one shown.
+- The insert can be pasted in any form: plain bases, a FASTA record, a GenBank or EMBL file, or a numbered block copied from a web page. Numbers, spaces and line breaks are dropped, U is read as T, and the wizard says what it read and what it removed. A pasted protein is refused instead of being read as damaged DNA.
+- Primers are optional and come in two kinds. Gibson assembly primers carry the vector ends as overlaps; T4 ligation primers carry the chosen sites, with protective bases if you want them. The annealing region is chosen by Primer3 or by melting temperature, and the table gives each primer's Tm, GC content and full sequence with its tail marked.
+- The reading frame can be checked as the clone is built: the wizard says whether the insert reads in frame through the finished plasmid, translates it and counts any stop codons inside it.
+- The finished clone opens in a window of its own with the insert and the primers annotated. Nothing is written to disk until you save it.
+- The wizard says so when a chosen enzyme cuts the vector more than once, when it also cuts the insert, when a single digest lets the insert go in either way round, and when a Gibson overlap melts too low to anneal.
+
 ## 2.3.1
 
 - File dialogs remember the folder you used last: File > Open, Save and Save As for a new document, Add Files in the Alignment panel and the Export commands all start there, also after restarting the app.
