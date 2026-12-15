@@ -42,7 +42,6 @@ jobs="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)"
 
 host_flags=()
 strip_tool="strip"
-muscle_openmp=false
 exe=""
 cflags="-O2"
 ldflags=""
@@ -68,7 +67,6 @@ case "$target" in
     case "$(uname -s)" in
       MINGW64*|MSYS*)
         export CC="${CC:-gcc}" CXX="${CXX:-g++}"
-        muscle_openmp=true
         ;;
       *)
         # Cross-compiling from macOS or Linux with the MinGW-w64 toolchain.
@@ -177,16 +175,11 @@ build_muscle() {
     # Its 64-bit fseeko() shim for MSVC would overload MinGW's own fseeko(); keep it private.
     perl -0pi -e 's/int fseeko\(FILE \*stream, off_t offset, int whence\)/static int muscle_fseeko(FILE *stream, off_t offset, int whence)/; s/(#define ftello\(fm\))/#define fseeko muscle_fseeko\n$1/' "${muscle_src}/src/myutils.cpp"
   fi
-  if [ "$muscle_openmp" = true ]; then
-    # MSYS2's libgomp and winpthreads link statically, so threads need no extra DLL.
-    cxxflags="${cxxflags} -fopenmp"
-    muscle_ldflags="${muscle_ldflags} -fopenmp"
-  else
-    # No OpenMP runtime can be linked portably for both Mac architectures (nor from a MinGW
-    # cross toolchain without libgomp), so MUSCLE runs single-threaded there: the pragmas are
-    # ignored and omp.h is a serial stand-in.
-    mkdir -p "${work}/serial-omp"
-    cat > "${work}/serial-omp/omp.h" <<'EOF'
+  # No OpenMP runtime can be linked statically for both Mac architectures, and MSYS2 ships no
+  # static libgomp, so MUSCLE runs single-threaded on macOS and Windows: the pragmas are
+  # ignored and omp.h is a serial stand-in.
+  mkdir -p "${work}/serial-omp"
+  cat > "${work}/serial-omp/omp.h" <<'EOF'
 #pragma once
 typedef int omp_lock_t;
 static inline int omp_get_thread_num(void) { return 0; }
@@ -198,8 +191,7 @@ static inline void omp_set_lock(omp_lock_t *lock) { (void)lock; }
 static inline void omp_unset_lock(omp_lock_t *lock) { (void)lock; }
 static inline void omp_destroy_lock(omp_lock_t *lock) { (void)lock; }
 EOF
-    cxxflags="${cxxflags} -I${work}/serial-omp"
-  fi
+  cxxflags="${cxxflags} -I${work}/serial-omp"
 
   (
     cd "${muscle_src}/src"
@@ -226,7 +218,7 @@ EOF
     else
       echo "MUSCLE ${MUSCLE_VERSION}, built from ${MUSCLE_URL} without source changes."
     fi
-    if [ "$muscle_openmp" != true ]; then echo "Built without OpenMP, so it runs single-threaded."; fi
+    echo "Built without OpenMP, so it runs single-threaded."
   } > "${output}/SOURCE.txt"
   echo "Built MUSCLE ${MUSCLE_VERSION} for ${target}"
 }

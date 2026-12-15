@@ -96,7 +96,7 @@ npm run prepare-primer3:source
 
 ## Alignment programs
 
-Besides the built-in BioMSA, release packages include MAFFT 7.526, MUSCLE 5.3 and Clustal Omega 1.2.4 under `bin/aligners/<platform>-<arch>/`. They are not committed: packaging fetches MAFFT (and MUSCLE on Linux) from the official releases, pinned by SHA-256, and compiles Clustal Omega, plus MUSCLE on macOS and Windows, from pinned source releases. The macOS MUSCLE build is single-threaded because no OpenMP runtime can be bundled for both architectures. A build without them still runs and shows those methods as not included.
+Besides the built-in BioMSA, release packages include MAFFT 7.526, MUSCLE 5.3 and Clustal Omega 1.2.4 under `bin/aligners/<platform>-<arch>/`. They are not committed: packaging fetches MAFFT (and MUSCLE on Linux) from the official releases, pinned by SHA-256, and compiles Clustal Omega, plus MUSCLE on macOS and Windows, from pinned source releases. The macOS and Windows MUSCLE builds are single-threaded because no OpenMP runtime can be linked into them statically. A build without them still runs and shows those methods as not included.
 
 ```sh
 npm run prepare-aligners -- darwin-arm64   # or darwin-x64, linux-x64, win32-x64
