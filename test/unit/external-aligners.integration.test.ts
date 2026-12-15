@@ -1,6 +1,7 @@
 // @vitest-environment node
 // Runs the bundled aligners for real. Skipped unless bin/aligners/<platform>-<arch> has been
-// prepared (npm run prepare-aligners && npm run build-clustalo), or OVE_ALIGNERS_DIR points elsewhere.
+// prepared (npm run prepare-aligners && npm run build-aligners), or OVE_ALIGNERS_DIR points elsewhere.
+// Release builds set OVE_REQUIRE_ALIGNERS=1 so a missing program fails instead of being skipped.
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { MAFFT_STRATEGIES } from "@ove/contracts";
@@ -26,7 +27,15 @@ function expectFaithful(aligned: string[], inputs = sequences): void {
   });
 }
 
-for (const method of ["mafft", "muscle", "clustalo"] as ExternalAlignmentMethod[]) {
+const methods: ExternalAlignmentMethod[] = ["mafft", "muscle", "clustalo"];
+
+describe.runIf(process.env.OVE_REQUIRE_ALIGNERS === "1")("release build", () => {
+  it.each(methods)("bundles %s", (method) => {
+    expect(aligners.isAvailable(method), `${method} is missing from ${root}`).toBe(true);
+  });
+});
+
+for (const method of methods) {
   describe.skipIf(!aligners.isAvailable(method))(`bundled ${method}`, () => {
     it("aligns DNA and keeps every sequence and its order", async () => {
       expectFaithful(await aligners.align(method, sequences));

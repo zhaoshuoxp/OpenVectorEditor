@@ -1,12 +1,18 @@
 #!/usr/bin/env bash
 # Builds the aligners that have no redistributable binaries, into bin/aligners/<target>/:
 #
-#   - Clustal Omega 1.2.4 with argtable2 13 linked in statically (every target), and
+#   - Clustal Omega 1.2.4 with argtable2 13 linked in statically (every target),
 #   - MUSCLE 5.3 on macOS and Windows, whose official binaries load Homebrew's gcc@11
-#     libraries (macOS) or the MSVC OpenMP runtime (Windows) that users do not have.
-#     Linux uses the official, statically linked MUSCLE from scripts/prepare-aligners.js.
+#     libraries (macOS) or the MSVC OpenMP runtime (Windows) that users do not have, and on
+#     arm64 Linux, which has no official binary. x64 Linux uses the official, statically
+#     linked MUSCLE from scripts/prepare-aligners.js.
+#   - MAFFT 7.526 on arm64 Linux, whose official Linux package is x86-64 only. Every other
+#     target uses MAFFT's official package from scripts/prepare-aligners.js.
 #
-#   scripts/build-aligners.sh [darwin-arm64|darwin-x64|linux-x64|win32-x64]
+#   scripts/build-aligners.sh [darwin-arm64|darwin-x64|linux-x64|linux-arm64|win32-x64]
+#
+# Linux programs are linked fully statically, so they run on any distribution regardless of
+# its glibc version.
 #
 # Sources are pinned by SHA-256. Needs a C/C++ toolchain, make, perl and automake (only for
 # current config.guess/config.sub). On Windows run it from an MSYS2 MINGW64 shell.
@@ -20,6 +26,10 @@ ARGTABLE_SHA256="8f77e8a7ced5301af6e22f47302fdbc3b1ff41f2b83c43c77ae5ca041771ddb
 MUSCLE_VERSION="5.3"
 MUSCLE_URL="https://github.com/rcedgar/muscle/archive/refs/tags/v${MUSCLE_VERSION}.tar.gz"
 MUSCLE_SHA256="74b22a94e630b16015c2bd9ae83aa2be2c2048d3e41f560b2d4a954725c81968"
+MAFFT_VERSION="7.526"
+# The author's GitLab tag; mafft.cbrc.jp only publishes the 7.526 sources as binary packages.
+MAFFT_URL="https://gitlab.com/sysimm/mafft/-/archive/v${MAFFT_VERSION}/mafft-v${MAFFT_VERSION}.tar.gz"
+MAFFT_SHA256="2d81ba74ad6181df3c662b882f529734f3eb78af9b205d6840ca345612bf6410"
 
 project_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
@@ -28,6 +38,7 @@ detect_target() {
     Darwin-arm64) echo darwin-arm64 ;;
     Darwin-x86_64) echo darwin-x64 ;;
     Linux-x86_64) echo linux-x64 ;;
+    Linux-aarch64) echo linux-arm64 ;;
     MINGW64*|MSYS*) echo win32-x64 ;;
     *) echo "Unsupported build host $(uname -s)-$(uname -m)" >&2; exit 1 ;;
   esac
@@ -46,6 +57,8 @@ exe=""
 cflags="-O2"
 ldflags=""
 build_muscle=true
+build_mafft=false
+muscle_openmp=false
 case "$target" in
   darwin-arm64|darwin-x64)
     arch="arm64"; triple="aarch64-apple-darwin"
@@ -58,6 +71,17 @@ case "$target" in
     # Fully static so the binary runs on any x86-64 Linux the AppImage supports.
     ldflags="-static"
     build_muscle=false
+    ;;
+  linux-arm64)
+    if [ "$(uname -s)-$(uname -m)" != Linux-aarch64 ]; then
+      echo "linux-arm64 aligners are built natively on an arm64 Linux host." >&2
+      exit 1
+    fi
+    export CC="${CC:-gcc}" CXX="${CXX:-g++}"
+    ldflags="-static"
+    build_mafft=true
+    # GCC ships a static libgomp on Linux, so MUSCLE keeps its threads like the official build.
+    muscle_openmp=true
     ;;
   win32-x64)
     exe=".exe"
@@ -166,20 +190,23 @@ build_muscle() {
   echo "\"v${MUSCLE_VERSION} (source build)\"" > "${muscle_src}/src/gitver.txt"
 
   local cxxflags="-O3 -DNDEBUG -Wno-unknown-pragmas -w"
-  local muscle_ldflags=""
+  local muscle_ldflags="$ldflags"
   if [ "$target" = win32-x64 ]; then
-    muscle_ldflags="-static"
     # Upstream builds Windows with MSVC only, and its "#ifdef _MSC_VER" branches are really
     # "on Windows" branches (windows.h, psapi, io.h), which MinGW-w64 provides as well.
     perl -pi -e 's/\b_MSC_VER\b/_WIN32/g' "${muscle_src}"/src/*.cpp "${muscle_src}"/src/*.h
     # Its 64-bit fseeko() shim for MSVC would overload MinGW's own fseeko(); keep it private.
     perl -0pi -e 's/int fseeko\(FILE \*stream, off_t offset, int whence\)/static int muscle_fseeko(FILE *stream, off_t offset, int whence)/; s/(#define ftello\(fm\))/#define fseeko muscle_fseeko\n$1/' "${muscle_src}/src/myutils.cpp"
   fi
-  # No OpenMP runtime can be linked statically for both Mac architectures, and MSYS2 ships no
-  # static libgomp, so MUSCLE runs single-threaded on macOS and Windows: the pragmas are
-  # ignored and omp.h is a serial stand-in.
-  mkdir -p "${work}/serial-omp"
-  cat > "${work}/serial-omp/omp.h" <<'EOF'
+  if [ "$muscle_openmp" = true ]; then
+    cxxflags="${cxxflags} -fopenmp"
+    muscle_ldflags="${muscle_ldflags} -fopenmp"
+  else
+    # No OpenMP runtime can be linked statically for both Mac architectures, and MSYS2 ships no
+    # static libgomp, so MUSCLE runs single-threaded on macOS and Windows: the pragmas are
+    # ignored and omp.h is a serial stand-in.
+    mkdir -p "${work}/serial-omp"
+    cat > "${work}/serial-omp/omp.h" <<'EOF'
 #pragma once
 typedef int omp_lock_t;
 static inline int omp_get_thread_num(void) { return 0; }
@@ -191,7 +218,8 @@ static inline void omp_set_lock(omp_lock_t *lock) { (void)lock; }
 static inline void omp_unset_lock(omp_lock_t *lock) { (void)lock; }
 static inline void omp_destroy_lock(omp_lock_t *lock) { (void)lock; }
 EOF
-  cxxflags="${cxxflags} -I${work}/serial-omp"
+    cxxflags="${cxxflags} -I${work}/serial-omp"
+  fi
 
   (
     cd "${muscle_src}/src"
@@ -218,9 +246,35 @@ EOF
     else
       echo "MUSCLE ${MUSCLE_VERSION}, built from ${MUSCLE_URL} without source changes."
     fi
-    echo "Built without OpenMP, so it runs single-threaded."
+    if [ "$muscle_openmp" != true ]; then echo "Built without OpenMP, so it runs single-threaded."; fi
   } > "${output}/SOURCE.txt"
   echo "Built MUSCLE ${MUSCLE_VERSION} for ${target}"
+}
+
+build_mafft() {
+  fetch "$MAFFT_URL" "$MAFFT_SHA256" "${cache}/mafft-${MAFFT_VERSION}.tar.gz"
+  tar -xzf "${cache}/mafft-${MAFFT_VERSION}.tar.gz" -C "$work/src"
+  local mafft_src="${work}/src/mafft-v${MAFFT_VERSION}"
+  local helpers
+  helpers="$(node "${project_root}/scripts/mafft-helpers.js")"
+  # Only the driver script and the helpers the app's strategies use (scripts/mafft-helpers.js).
+  # shellcheck disable=SC2086
+  make -C "${mafft_src}/core" -j"$jobs" CC="$CC" CFLAGS="-O3" LDFLAGS="$ldflags" mafft ${helpers}
+
+  local output="${output_root}/mafft"
+  rm -rf "$output"
+  mkdir -p "${output}/bin" "${output}/libexec"
+  # The app points MAFFT_BINARIES at libexec/, so the driver's built-in library path is unused.
+  cp "${mafft_src}/core/mafft" "${output}/bin/mafft"
+  chmod 755 "${output}/bin/mafft"
+  for helper in $helpers; do
+    cp "${mafft_src}/core/${helper}" "${output}/libexec/${helper}"
+    chmod 755 "${output}/libexec/${helper}"
+    "$strip_tool" "${output}/libexec/${helper}" 2>/dev/null || true
+  done
+  cp "${mafft_src}/license" "${output}/LICENSE"
+  echo "MAFFT ${MAFFT_VERSION}, built without source changes from ${MAFFT_URL} (the core/ directory only, linked statically)." > "${output}/SOURCE.txt"
+  echo "Built MAFFT ${MAFFT_VERSION} for ${target}"
 }
 
 mkdir -p "$cache"
@@ -228,4 +282,5 @@ rm -rf "$work"
 mkdir -p "$work/src" "$prefix"
 build_clustalo
 if [ "$build_muscle" = true ]; then build_muscle; fi
+if [ "$build_mafft" = true ]; then build_mafft; fi
 echo "Source-built aligners for ${target} are in ${output_root}"

@@ -1,6 +1,7 @@
 const fs = require("fs");
 const crypto = require("crypto");
 const path = require("path");
+const { ELF_MACHINE, elfInfo } = require("./elf-info");
 
 const projectRoot = path.resolve(__dirname, "..");
 const requested = process.argv.slice(2);
@@ -40,6 +41,11 @@ for (const target of targets) {
     const expected = checksums.get(relativePath);
     const actual = crypto.createHash("sha256").update(fs.readFileSync(required[0])).digest("hex");
     if (!expected || expected !== actual) invalidChecksums.push(`${relativePath}: expected ${expected || "missing"}, got ${actual}`);
+    // Linux builds must not depend on the system glibc (see scripts/build-primer3-linux.sh).
+    const elf = platform === "linux" ? elfInfo(required[0]) : null;
+    if (elf && (elf.dynamic || elf.machine !== ELF_MACHINE[target])) {
+      invalidChecksums.push(`${relativePath}: must be a statically linked ${target} program`);
+    }
   }
 }
 

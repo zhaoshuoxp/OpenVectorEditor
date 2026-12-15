@@ -351,9 +351,17 @@ function configureAutoUpdater(): void {
     console.warn(`Update ${updateFound ? "download" : "check"} failed: ${error.message}`);
     send(updateFound ? { state: "error", message: "download-failed" } : { state: "not-available" });
   });
-  // Releases ship one DMG per Mac architecture and no updater ZIP, and unsigned Mac builds
-  // cannot install updates anyway, so macOS users update by downloading the new DMG.
-  if (app.isPackaged && process.platform !== "darwin") void autoUpdater.checkForUpdatesAndNotify();
+  if (app.isPackaged && canUpdateInPlace()) void autoUpdater.checkForUpdatesAndNotify();
+}
+
+/**
+ * Only the Windows installer and the Linux AppImage update themselves. Releases ship one DMG
+ * per Mac architecture and no updater ZIP (and unsigned Mac builds cannot install updates), and
+ * .deb installs are owned by the system package manager, so those users download new releases.
+ */
+function canUpdateInPlace(): boolean {
+  if (process.platform === "win32") return true;
+  return process.platform === "linux" && Boolean(process.env.APPIMAGE);
 }
 
 async function updatePreferences(patch: Partial<AppPreferences>): Promise<AppPreferences> {

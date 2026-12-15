@@ -150,9 +150,19 @@ jobs:
           retention-days: 14
 
   linux:
-    name: Linux x64
+    name: Linux ${{ matrix.arch }}
     needs: verify
-    runs-on: ubuntu-24.04
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    env:
+      TARGET: linux-${{ matrix.arch }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v6
@@ -161,23 +171,43 @@ jobs:
           cache: npm
       - run: npm ci
       - name: Prepare MAFFT and MUSCLE
-        run: npm run prepare-aligners -- linux-x64
-      - name: Build Clustal Omega
+        run: npm run prepare-aligners -- "$TARGET"
+      - name: Build the source-built aligners
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends automake
-          bash scripts/build-aligners.sh linux-x64
-      - run: npm run validate-aligners:linux
+          bash scripts/build-aligners.sh "$TARGET"
+      - name: Check the aligners are static programs for this CPU
+        run: node scripts/validate-aligners.js "$TARGET"
       - name: Run real alignments with the bundled programs
         run: npx vitest run test/unit/external-aligners.integration.test.ts
-      - name: Build the AppImage
-        run: npm run package:linux
+        env:
+          OVE_REQUIRE_ALIGNERS: "1"
+      - name: Run the bundled Primer3
+        run: npx vitest run test/unit/primer3.test.ts
+      - name: Build the AppImage and .deb
+        run: npm run package:linux -- ${{ matrix.arch }}
+      - name: Check the packages
+        shell: bash
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          deb="release/OpenVectorEditor-${version}-${TARGET}.deb"
+          dpkg-deb --info "$deb"
+          case "${{ matrix.arch }}" in x64) want=amd64 ;; arm64) want=arm64 ;; esac
+          test "$(dpkg-deb --field "$deb" Architecture)" = "$want"
+          # Run the aligners exactly as the .deb installs them.
+          dpkg-deb -x "$deb" "$RUNNER_TEMP/deb"
+          OVE_REQUIRE_ALIGNERS=1 OVE_ALIGNERS_DIR="$(echo "$RUNNER_TEMP"/deb/opt/*/resources/bin/aligners/"$TARGET")" \
+            npx vitest run test/unit/external-aligners.integration.test.ts
+          echo "Newest glibc symbol the app needs:"
+          { objdump -T release/linux*-unpacked/* 2>/dev/null || true; } | { grep -o 'GLIBC_[0-9.]*' || true; } | sort -uV | tail -1
       - uses: actions/upload-artifact@v7
         with:
-          name: release-linux-x64
+          name: release-linux-${{ matrix.arch }}
           path: |
-            release/OpenVectorEditor-*-linux-x64.AppImage
-            release/latest-linux.yml
+            release/OpenVectorEditor-*-linux-${{ matrix.arch }}.AppImage
+            release/OpenVectorEditor-*-linux-${{ matrix.arch }}.deb
+            release/latest-linux*.yml
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
@@ -197,8 +227,20 @@ jobs:
           merge-multiple: true
       - name: List release assets
         run: ls -lh release-assets
+      - name: Check the update metadata
+        shell: bash
+        run: |
+          # Each architecture's AppImage updates from its own file; they must not overwrite each other.
+          version="$(node -p "require('./package.json').version")"
+          grep -q "url: OpenVectorEditor-${version}-win-x64.exe" release-assets/latest.yml
+          grep -q "url: OpenVectorEditor-${version}-linux-x64.AppImage" release-assets/latest-linux.yml
+          grep -q "url: OpenVectorEditor-${version}-linux-arm64.AppImage" release-assets/latest-linux-arm64.yml
+          if grep -q "linux-arm64" release-assets/latest-linux.yml; then echo "latest-linux.yml lists arm64 files" >&2; exit 1; fi
+          cat release-assets/latest-linux.yml release-assets/latest-linux-arm64.yml
       - name: Write release notes
         shell: bash
+        env:
+          MAC_CERTIFICATE: ${{ secrets.CSC_LINK }}
         run: |
           version="$(node -p "require('./package.json').version")"
           base="https://github.com/${GITHUB_REPOSITORY}/releases/download/v${version}"
@@ -207,11 +249,29 @@ jobs:
             echo
             echo "| Platform | File |"
             echo "| --- | --- |"
-            for entry in "macOS Apple Silicon|mac-arm64.dmg" "macOS Intel|mac-x64.dmg" "Windows x64|win-x64.exe" "Linux x64|linux-x64.AppImage"; do
-              file="OpenVectorEditor-${version}-${entry#*|}"
+            row() {
+              file="OpenVectorEditor-${version}-$2"
               test -f "release-assets/${file}" || { echo "Missing ${file}" >&2; exit 1; }
-              echo "| ${entry%%|*} | [${file}](${base}/${file}) |"
-            done
+              echo "| $1 | [${file}](${base}/${file}) |"
+            }
+            row "macOS Apple Silicon" mac-arm64.dmg
+            row "macOS Intel" mac-x64.dmg
+            row "Windows x64" win-x64.exe
+            echo "| **Linux** | |"
+            row "AppImage x64" linux-x64.AppImage
+            row "AppImage arm64" linux-arm64.AppImage
+            row ".deb x64" linux-x64.deb
+            row ".deb arm64" linux-arm64.deb
+            echo
+            if [[ -z "$MAC_CERTIFICATE" ]]; then
+              echo "On macOS, these builds are not signed. If macOS says the app is damaged or cannot be opened, move it to the Applications folder and run this in Terminal (only for a copy downloaded from this page):"
+              echo
+              echo '```sh'
+              echo 'xattr -dr com.apple.quarantine "/Applications/OpenVectorEditor.app"'
+              echo '```'
+              echo
+            fi
+            echo "On Linux, the AppImage runs on most distributions and updates itself. The .deb packages are for Debian-based distributions such as Debian, Ubuntu, UnionTech UOS and Galaxy Kylin; they do not update themselves, so install the new .deb to upgrade."
             echo
             echo "The \`latest*.yml\` files are update metadata used by the application itself; they do not need to be downloaded."
             echo

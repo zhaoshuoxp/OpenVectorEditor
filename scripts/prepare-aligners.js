@@ -3,11 +3,12 @@
  *
  *   node scripts/prepare-aligners.js [target ...]      (default: the current platform)
  *
- * MAFFT comes from its author's official release packages, and on Linux so does MUSCLE (a
+ * MAFFT comes from its author's official release packages, and on x64 Linux so does MUSCLE (a
  * statically linked binary), all pinned by SHA-256. Only the MAFFT helper programs used by the
  * strategies the app offers are kept, and universal macOS binaries are thinned to the target
- * architecture. Clustal Omega, and MUSCLE on macOS and Windows (whose official binaries need
- * libraries users do not have), are compiled from source by scripts/build-aligners.sh.
+ * architecture. Clustal Omega, MUSCLE on macOS and Windows (whose official binaries need
+ * libraries users do not have), and MAFFT and MUSCLE on arm64 Linux (which have no official
+ * binaries) are compiled from source by scripts/build-aligners.sh.
  *
  * Nothing downloaded here is executed. Archives are cached under .cache/aligners.
  */
@@ -16,12 +17,15 @@ const fs = require("fs");
 const https = require("https");
 const path = require("path");
 const { spawnSync } = require("child_process");
+const { MAFFT_HELPERS } = require("./mafft-helpers");
 
 const projectRoot = path.resolve(__dirname, "..");
 const cacheDir = path.join(projectRoot, ".cache", "aligners");
 const outputRoot = path.join(projectRoot, "bin", "aligners");
 
-const SUPPORTED_TARGETS = ["darwin-arm64", "darwin-x64", "linux-x64", "win32-x64"];
+const SUPPORTED_TARGETS = ["darwin-arm64", "darwin-x64", "linux-x64", "linux-arm64", "win32-x64"];
+// Targets whose MAFFT and MUSCLE are both compiled by scripts/build-aligners.sh.
+const SOURCE_ONLY_TARGETS = ["linux-arm64"];
 
 const MAFFT_VERSION = "7.526";
 const MUSCLE_VERSION = "5.3";
@@ -48,17 +52,6 @@ const DOWNLOADS = {
     sha256: "318abeb951d786a3e2532714cc81ad3b3d8f79a2b517dc31316eeb5b694db2bc"
   }
 };
-
-/**
- * MAFFT helpers called by the driver script for --auto, FFT-NS-2, FFT-NS-i, L-INS-i,
- * G-INS-i and E-INS-i (plus output conversion). RNA-structure, BLAST/LAST, MPI and
- * homology extensions are left out.
- */
-const MAFFT_HELPERS = [
-  "addsingle", "countlen", "disttbfast", "dndfast7", "dndpre", "dvtditr", "f2cl", "filter",
-  "makedirectionlist", "nodepair", "pairlocalalign", "replaceu", "restoreu", "setcore",
-  "setdirection", "splittbfast", "tbfast", "version"
-];
 
 function run(command, args, options = {}) {
   const result = spawnSync(command, args, { stdio: "inherit", ...options });
@@ -210,6 +203,10 @@ async function main() {
   for (const target of targets) {
     if (!SUPPORTED_TARGETS.includes(target)) {
       throw new Error(`Unsupported aligner target ${target}. Supported: ${SUPPORTED_TARGETS.join(", ")}`);
+    }
+    if (SOURCE_ONLY_TARGETS.includes(target)) {
+      console.info(`MAFFT and MUSCLE for ${target} are built from source by scripts/build-aligners.sh; nothing to download.`);
+      continue;
     }
     const targetDir = path.join(outputRoot, target);
     fs.mkdirSync(targetDir, { recursive: true });

@@ -47,14 +47,14 @@
     "validate-aligners": "node scripts/validate-aligners.js",
     "validate-aligners:mac": "node scripts/validate-aligners.js darwin-arm64 darwin-x64",
     "validate-aligners:win": "node scripts/validate-aligners.js win32-x64",
-    "validate-aligners:linux": "node scripts/validate-aligners.js linux-x64",
+    "validate-aligners:linux": "node scripts/validate-aligners.js linux-x64 linux-arm64",
     "validate-preload": "node scripts/validate-preload-build.js",
     "validate-renderer": "node scripts/validate-renderer-build.js",
     "package": "npm run build && npm run validate-primer3 && electron-builder --publish never",
     "package:all": "npm run build && npm run validate-primer3:all && electron-builder -wml --publish never",
     "package:win": "npm run build && npm run validate-primer3:win && electron-builder --win --x64 --publish never",
     "package:mac": "npm run build && npm run validate-primer3:mac && electron-builder --mac --publish never",
-    "package:linux": "npm run build && npm run validate-primer3:linux && electron-builder --linux --publish never",
+    "package:linux": "npm run build && npm run validate-primer3:linux && node scripts/package-linux.js",
     "audit:ci": "npm audit --audit-level=critical",
     "audit:production": "npm audit --omit=dev --audit-level=critical",
     "deploy": "npm run build && npm run validate-primer3:all && electron-builder -wml --publish always"
@@ -165,13 +165,28 @@
         {
           "target": "AppImage",
           "arch": [
-            "x64"
+            "x64",
+            "arm64"
+          ]
+        },
+        {
+          "target": "deb",
+          "arch": [
+            "x64",
+            "arm64"
           ]
         }
       ]
     },
     "appImage": {
-      "artifactName": "${productName}-${version}-linux-x64.${ext}"
+      "artifactName": "${productName}-${version}-linux-${arch}.${ext}"
+    },
+    "deb": {
+      "artifactName": "${productName}-${version}-linux-${arch}.${ext}",
+      "packageName": "openvectoreditor",
+      "synopsis": "Plasmid and DNA sequence editor",
+      "priority": "optional",
+      "packageCategory": "science"
     },
     "fileAssociations": [
       { "ext": "json" },

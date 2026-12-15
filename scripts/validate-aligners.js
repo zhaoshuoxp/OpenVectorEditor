@@ -8,10 +8,14 @@
  * program is also checked to load nothing but system libraries, so a binary that only works
  * on the build machine (for example one linked against Homebrew) never ships. Windows programs
  * are checked the same way: every DLL they import must be a system DLL or sit beside them.
+ * Linux programs must be statically linked (no ELF interpreter, so no shared libraries) and
+ * built for the target's CPU; those checks read the ELF headers and run on any host.
  */
 const fs = require("fs");
 const path = require("path");
 const { spawnSync } = require("child_process");
+const { MAFFT_HELPERS } = require("./mafft-helpers");
+const { ELF_MACHINE, elfInfo } = require("./elf-info");
 
 const projectRoot = path.resolve(__dirname, "..");
 const requested = process.argv.slice(2);
@@ -21,8 +25,8 @@ function requiredFiles(target) {
   const windows = target.startsWith("win32");
   const exe = windows ? ".exe" : "";
   const mafft = windows
-    ? ["mafft/usr/bin/bash.exe", "mafft/usr/bin/mafft", "mafft/usr/lib/mafft/tbfast.exe", "mafft/usr/lib/mafft/dvtditr.exe"]
-    : ["mafft/bin/mafft", "mafft/libexec/tbfast", "mafft/libexec/dvtditr", "mafft/libexec/pairlocalalign"];
+    ? ["mafft/usr/bin/bash.exe", "mafft/usr/bin/mafft", ...MAFFT_HELPERS.map((helper) => `mafft/usr/lib/mafft/${helper}.exe`)]
+    : ["mafft/bin/mafft", ...MAFFT_HELPERS.map((helper) => `mafft/libexec/${helper}`)];
   return [
     ...mafft,
     "mafft/LICENSE",
@@ -130,6 +134,19 @@ for (const target of targets.filter((item) => item.startsWith("win32"))) {
         problems.push(`${path.relative(projectRoot, file)} needs ${dll}, which is neither a Windows system DLL nor shipped beside it`);
       }
     }
+  }
+}
+
+
+for (const target of targets.filter((item) => item.startsWith("linux"))) {
+  const root = path.join(projectRoot, "bin", "aligners", target);
+  if (!fs.existsSync(root)) continue;
+  for (const file of listFiles(root)) {
+    const info = elfInfo(file);
+    if (!info) continue;
+    const relative = path.relative(projectRoot, file);
+    if (info.machine !== ELF_MACHINE[target]) problems.push(`${relative} is not a ${target} program`);
+    if (info.dynamic) problems.push(`${relative} is dynamically linked; Linux aligners must be fully static`);
   }
 }
 

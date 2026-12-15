@@ -14,8 +14,10 @@
 - Fixed alignments doing nothing visible: the finished alignment now opens as its own closable editor tab, labelled with its alignment type.
 - Saving, restoring a revision or auto-annotating no longer resets the editor tabs, so open alignment results stay open.
 - On Windows and Linux the native menu bar is no longer drawn inside the window above the editor's own File/Edit/View menu. Its keyboard shortcuts keep working, and the editor's File menu gains New Window and Open… entries.
-- Simplified releases to one file per platform: a DMG each for Apple Silicon and Intel Macs, a Windows x64 installer and a Linux x64 AppImage. The portable Windows executable, macOS updater ZIPs, Debian packages, Linux arm64 builds, blockmaps and `SHA256SUMS.txt` are no longer published; GitHub shows each file's SHA-256 digest on the release page.
-- macOS no longer checks for automatic updates, because the unsigned DMG builds cannot install them; download the new DMG from the release page instead. Windows and Linux keep updating in place.
+- Simplified releases to one file per platform and format: a DMG each for Apple Silicon and Intel Macs, a Windows x64 installer, and for Linux an AppImage and a .deb package for both x64 and arm64. Every file name states its platform, architecture and format (for example `OpenVectorEditor-2.3.0-linux-arm64.deb`). The portable Windows executable, macOS updater ZIPs, blockmaps and `SHA256SUMS.txt` are no longer published; GitHub shows each file's SHA-256 digest on the release page.
+- macOS no longer checks for automatic updates, because the unsigned DMG builds cannot install them; download the new DMG from the release page instead. The Windows installer and the Linux AppImage (x64 and arm64, each from its own `latest-linux*.yml`) keep updating in place; .deb installs do not update themselves, so install the new .deb to upgrade.
+- The Linux arm64 AppImage and .deb include MAFFT, MUSCLE and Clustal Omega like the other platforms. Its MAFFT and MUSCLE are compiled from source because their authors publish x86-64 Linux binaries only, and like every bundled Linux aligner they are linked statically. The Linux section of the README covers AppImage FUSE requirements and which systems are not supported yet (LoongArch, and NeoKylin releases based on CentOS 7).
+- The bundled Linux Primer3 binaries are now statically linked (musl), so primer design no longer needs glibc 2.29 (x64) or 2.34 (arm64) and works on older distributions such as UnionTech UOS 20 and Galaxy Kylin V10.
 
 ## 2.2.0
 
