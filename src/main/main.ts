@@ -77,7 +77,14 @@ interface WindowRecord {
   closeApproved: boolean;
   closeAfterSave: boolean;
   closePromptOpen: boolean;
+  /** Runs out when the page was asked to save before closing and never started to. */
+  saveRequestTimer: NodeJS.Timeout | undefined;
 }
+
+/** How long a page asked to save before closing has to begin; a hung page never does. */
+const SAVE_REQUEST_TIMEOUT_MS = 15_000;
+/** How long quitting waits for version checkpoints of the last saves to be written. */
+const CHECKPOINT_FLUSH_TIMEOUT_MS = 10_000;
 
 const WINDOW_CASCADE_OFFSET = 28;
 
@@ -95,6 +102,9 @@ let updateDownloaded = false;
 let lastUpdateStatus: UpdateStatus | null = null;
 /** Quit was requested; it resumes once a window that asked about unsaved changes has closed. */
 let quitRequested = false;
+/** Version checkpoints of finished saves that are still being written. */
+const pendingCheckpoints = new Set<Promise<void>>();
+let checkpointsFlushed = false;
 
 const hasSingleInstanceLock = app.requestSingleInstanceLock();
 if (!hasSingleInstanceLock) app.quit();
@@ -119,7 +129,15 @@ app.on("open-file", (event, filePath) => {
   else void openPathOrReport(filePath);
 });
 
-app.whenReady().then(async () => {
+app.whenReady().then(startUp).catch((error: unknown) => {
+  // Left running, a half-started app would have no window and would queue every file it is
+  // asked to open; with no window, Windows and Linux could not even quit it.
+  console.error(error);
+  dialog.showErrorBox("OpenVectorEditor could not start", errorMessage(error));
+  app.exit(1);
+});
+
+async function startUp(): Promise<void> {
   historyService = new HistoryService(path.join(app.getPath("userData"), "history"));
   preferencesService = new PreferencesService(app.getPath("userData"));
   recentDirectory = new RecentDirectory(path.join(app.getPath("userData"), "recent-directory.json"));
@@ -152,7 +170,7 @@ app.whenReady().then(async () => {
   startupDone = true;
   // Anything that arrived while the empty window above was being created.
   for (const filePath of new Set(pendingLaunchFiles.splice(0))) void openPathOrReport(filePath);
-});
+}
 
 app.on("before-quit", () => {
   quitRequested = true;
@@ -161,6 +179,16 @@ app.on("before-quit", () => {
 app.on("activate", () => {
   // Startup creates the first window itself.
   if (startupDone && !BrowserWindow.getAllWindows().length) void createWindow({ document: { circular: true } });
+});
+
+app.on("will-quit", (event) => {
+  // A save made just before quitting (Save in the close prompt) records its checkpoint after
+  // replying; quitting waits a little for it rather than leaving the version out of the history.
+  if (checkpointsFlushed || !pendingCheckpoints.size) return;
+  event.preventDefault();
+  checkpointsFlushed = true;
+  const timeout = new Promise<void>((resolve) => setTimeout(resolve, CHECKPOINT_FLUSH_TIMEOUT_MS));
+  void Promise.race([Promise.allSettled([...pendingCheckpoints]), timeout]).then(() => app.quit());
 });
 
 app.on("window-all-closed", () => {
@@ -216,7 +244,8 @@ async function createWindow(launchContext: LaunchContext, openedFrom?: string): 
     edited: false,
     closeApproved: false,
     closeAfterSave: false,
-    closePromptOpen: false
+    closePromptOpen: false,
+    saveRequestTimer: undefined
   };
   windows.set(webContentsId, record);
 
@@ -227,6 +256,7 @@ async function createWindow(launchContext: LaunchContext, openedFrom?: string): 
     void confirmClose(record);
   });
   browserWindow.on("closed", () => {
+    clearTimeout(record.saveRequestTimer);
     record.alignmentService.cancelAll();
     record.primer3Service.cancelAll();
     windows.delete(webContentsId);
@@ -355,6 +385,9 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle(IPC_CHANNELS.saveDocument, async (event, input: unknown) => {
     const record = getRecord(event);
+    // The page answered; a Save dialog it opens may stay up for as long as the user needs.
+    clearTimeout(record.saveRequestTimer);
+    record.saveRequestTimer = undefined;
     try {
       // Inside the try: a request that fails validation must also release a close that waits for it.
       const request = parseIpcRequest(saveDocumentRequestSchema, input) as SaveDocumentRequest;
@@ -415,11 +448,13 @@ function registerIpcHandlers(): void {
       // Recorded after replying: the file is on disk, and a large document's checkpoint must
       // neither hold up the save nor report it as failed.
       const savedPath = filePath;
-      setImmediate(() => {
-        historyService.record(savedPath, document).catch((error: unknown) => {
+      const checkpoint: Promise<void> = new Promise<void>((resolve) => setImmediate(resolve))
+        .then(() => historyService.record(savedPath, document))
+        .then(() => undefined, (error: unknown) => {
           console.warn(`Could not record a version checkpoint: ${errorMessage(error)}`);
-        });
-      });
+        })
+        .finally(() => pendingCheckpoints.delete(checkpoint));
+      pendingCheckpoints.add(checkpoint);
 
       const lostAnnotations = isSequenceOnlyFormat(filePath) ? countAnnotations(document) : 0;
       const warning = lostAnnotations
@@ -646,6 +681,19 @@ async function confirmClose(record: WindowRecord): Promise<void> {
       }
       record.closeAfterSave = true;
       browserWindow.webContents.send(IPC_CHANNELS.nativeCommand, "save" satisfies NativeCommand);
+      // A page that hangs without crashing never asks to save. Left pending, the close would
+      // happen on some later, unrelated save instead.
+      clearTimeout(record.saveRequestTimer);
+      record.saveRequestTimer = setTimeout(() => {
+        record.saveRequestTimer = undefined;
+        if (!record.closeAfterSave || browserWindow.isDestroyed()) return;
+        abandonClose(record);
+        void dialog.showMessageBox(browserWindow, {
+          type: "error",
+          message: "This window did not respond to Save, so the changes were not saved.",
+          detail: "Try saving again. If the window stays unresponsive, reload it or close it with Don't Save."
+        });
+      }, SAVE_REQUEST_TIMEOUT_MS);
     } else if (response === 1) {
       record.closeApproved = true;
       browserWindow.close();

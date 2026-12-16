@@ -189,7 +189,11 @@ test("File > Close Window closes the window and asks about unsaved changes first
   expect(await windowCount(application)).toBe(1);
 
   await application.evaluate(() => { (globalThis as unknown as { promptAnswer: number }).promptAnswer = 1; });
-  await chooseMenu(page, "File", [/Close Window/]);
+  // "Don't Save" closes the window, and on Linux it can be gone before the click has
+  // returned; that is the outcome being tested, so only that one error is let through.
+  await chooseMenu(page, "File", [/Close Window/]).catch((error: unknown) => {
+    if (!/has been closed/.test(String(error))) throw error;
+  });
   await expect.poll(() => page.isClosed()).toBe(true);
 });
 

@@ -17,32 +17,43 @@ interface IndexEntry extends RevisionSummary {
  * the history list sends names and sizes rather than every stored sequence.
  */
 export class HistoryService {
-  /** Records for the same file run one after another, so none overwrites another's index. */
+  /**
+   * Everything that touches one file's history runs one step at a time: two records would
+   * overwrite each other's index, and a list could otherwise start the conversion of an old
+   * history while a record is writing the new one.
+   */
   private readonly queues = new Map<string, Promise<unknown>>();
 
   public constructor(private readonly rootDirectory: string) {}
 
-  public async list(filePath: string): Promise<RevisionSummary[]> {
-    await this.queues.get(this.key(filePath));
-    return (await this.readIndex(filePath)).map(({ bytes: _bytes, ...summary }) => summary);
+  public list(filePath: string): Promise<RevisionSummary[]> {
+    return this.enqueue(filePath, async () =>
+      (await this.readIndex(filePath)).map(({ bytes: _bytes, ...summary }) => summary)
+    );
   }
 
-  public async get(filePath: string, revisionId: string): Promise<DocumentRevision | null> {
-    await this.queues.get(this.key(filePath));
-    const entry = (await this.readIndex(filePath)).find(({ id }) => id === revisionId);
-    if (!entry) return null;
-    try {
-      const document = JSON.parse(await fs.readFile(this.revisionPath(filePath, entry.id), "utf8")) as SequenceDocument;
-      return { id: entry.id, savedAt: entry.savedAt, filePath: entry.filePath, document };
-    } catch {
-      return null;
-    }
+  public get(filePath: string, revisionId: string): Promise<DocumentRevision | null> {
+    return this.enqueue(filePath, async () => {
+      const entry = (await this.readIndex(filePath)).find(({ id }) => id === revisionId);
+      if (!entry) return null;
+      try {
+        const document = JSON.parse(await fs.readFile(this.revisionPath(filePath, entry.id), "utf8")) as SequenceDocument;
+        return { id: entry.id, savedAt: entry.savedAt, filePath: entry.filePath, document };
+      } catch {
+        return null;
+      }
+    });
   }
 
   public record(filePath: string, document: SequenceDocument): Promise<void> {
+    return this.enqueue(filePath, () => this.write(filePath, document));
+  }
+
+  /** Runs after whatever is queued for this file, whether that succeeded or not. */
+  private enqueue<T>(filePath: string, task: () => Promise<T>): Promise<T> {
     const key = this.key(filePath);
     const previous = this.queues.get(key) ?? Promise.resolve();
-    const next = previous.catch(() => undefined).then(() => this.write(filePath, document));
+    const next = previous.catch(() => undefined).then(task);
     this.queues.set(key, next);
     void next.finally(() => {
       if (this.queues.get(key) === next) this.queues.delete(key);
@@ -72,24 +83,74 @@ export class HistoryService {
       return position === 0 || (position < maximumRevisions && total <= maximumHistoryBytes);
     });
     await writeAtomically(this.indexPath(filePath), JSON.stringify(kept));
-    const keptIds = new Set(kept.map((entry) => entry.id));
-    await Promise.all(index.filter((entry) => !keptIds.has(entry.id)).map((entry) =>
-      fs.rm(this.revisionPath(filePath, entry.id), { force: true }).catch(() => undefined)
+    await this.removeStrayFiles(filePath, kept);
+  }
+
+  /**
+   * Deletes what the index no longer lists: revisions it dropped, a revision written just
+   * before the app stopped and never indexed, a temporary file left by an interrupted write,
+   * and an old single-file history that could not be removed when it was converted.
+   */
+  private async removeStrayFiles(filePath: string, kept: IndexEntry[]): Promise<void> {
+    const wanted = new Set(["index.json", ...kept.map(({ id }) => `${id}.json`)]);
+    const names = await fs.readdir(this.directory(filePath)).catch(() => [] as string[]);
+    await Promise.all(names.filter((name) => !wanted.has(name)).map((name) =>
+      fs.rm(path.join(this.directory(filePath), name), { force: true }).catch(() => undefined)
     ));
+    await fs.rm(this.legacyPath(filePath), { force: true }).catch(() => undefined);
   }
 
   private async readIndex(filePath: string): Promise<IndexEntry[]> {
+    let contents: string;
     try {
-      const parsed = JSON.parse(await fs.readFile(this.indexPath(filePath), "utf8")) as unknown;
-      return Array.isArray(parsed) ? parsed.filter(isIndexEntry) : [];
-    } catch {
-      return this.migrateLegacy(filePath);
+      contents = await fs.readFile(this.indexPath(filePath), "utf8");
+    } catch (error) {
+      // Only a missing index means there is none yet. Anything else (a file another program
+      // holds open, too many open files) is passed on: a record that went ahead as if the
+      // history were empty would write an index that forgets every earlier checkpoint.
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return this.migrateLegacy(filePath);
+      throw error;
     }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(contents);
+    } catch {
+      parsed = undefined;
+    }
+    return Array.isArray(parsed) ? parsed.filter(isIndexEntry) : this.rebuildIndex(filePath);
+  }
+
+  /** A damaged index is rebuilt from the revision files beside it, newest first. */
+  private async rebuildIndex(filePath: string): Promise<IndexEntry[]> {
+    const directory = this.directory(filePath);
+    const names = (await fs.readdir(directory).catch(() => [] as string[]))
+      .filter((name) => name !== "index.json" && /^[\w-]+\.json$/.test(name));
+    const entries: IndexEntry[] = [];
+    for (const name of names) {
+      try {
+        const location = path.join(directory, name);
+        const [contents, stats] = await Promise.all([fs.readFile(location, "utf8"), fs.stat(location)]);
+        const document = JSON.parse(contents) as SequenceDocument;
+        entries.push({
+          id: name.slice(0, -".json".length),
+          savedAt: stats.mtime.toISOString(),
+          filePath,
+          ...summarize(document),
+          bytes: stats.size
+        });
+      } catch {
+        // A revision that cannot be read is left out, and removed by the next record.
+      }
+    }
+    entries.sort((a, b) => b.savedAt.localeCompare(a.savedAt));
+    const index = entries.slice(0, maximumRevisions);
+    await writeAtomically(this.indexPath(filePath), JSON.stringify(index));
+    return index;
   }
 
   /** Releases up to 2.4.0 kept every revision of a file in one pretty-printed JSON array. */
   private async migrateLegacy(filePath: string): Promise<IndexEntry[]> {
-    const legacyPath = path.join(this.rootDirectory, `${this.key(filePath)}.json`);
+    const legacyPath = this.legacyPath(filePath);
     let revisions: DocumentRevision[];
     try {
       const parsed = JSON.parse(await fs.readFile(legacyPath, "utf8")) as unknown;
@@ -116,6 +177,10 @@ export class HistoryService {
     await writeAtomically(this.indexPath(filePath), JSON.stringify(index));
     await fs.rm(legacyPath, { force: true }).catch(() => undefined);
     return index;
+  }
+
+  private legacyPath(filePath: string): string {
+    return path.join(this.rootDirectory, `${this.key(filePath)}.json`);
   }
 
   private key(filePath: string): string {

@@ -27,14 +27,16 @@
 - Closing the Alignment panel cancels the alignment it was running. A result that arrived afterwards used to add its tab and close whichever tool was open by then.
 - The Clone Wizard says so instead of handing over its result when the open sequence changed while the panel was in use.
 - Save As refuses a file that another window has open, instead of leaving both windows overwriting each other's saves. On macOS and Windows a name that differs only in capitals is recognised as the same file. A file saved into a folder reached through a symbolic link is recognised as the same file when it is opened again.
-- Saving keeps the file's permissions, so a group-writable file in a shared folder stays writable for everyone after someone saves it.
-- Version checkpoints are stored one file per revision. Saving a large sequence no longer freezes every window while the whole history is rewritten, and the history list no longer sends every stored sequence to show names and sizes. Histories from earlier releases are converted on first use.
+- Saving keeps the file's permissions and, on macOS and Linux, its group, so a group-writable file in a shared folder stays writable for everyone after someone saves it.
+- Version checkpoints are stored one file per revision. Saving a large sequence no longer freezes every window while the whole history is rewritten, and the history list no longer sends every stored sequence to show names and sizes. Histories from earlier releases are converted on first use. Quitting right after a save waits for that version to be recorded, a damaged history index is rebuilt from the revisions beside it, and a failed checkpoint no longer makes the history list fail with it.
 - Primer Design works for Windows users whose account name is not spelled in plain ASCII letters; it failed with "Unable to open file" for every design. MUSCLE and Clustal Omega had the same trouble with temporary folders.
 - An update that finished downloading is offered in windows opened afterwards, and after a window is reloaded.
 - Opening a file while the app is still starting no longer leaves an extra empty window behind it, and a second launch restores a minimized window instead of leaving it minimized.
 - Changing the theme and the axis font scale at the same time keeps both.
 - Primer Design: a cleared length, Tm or GC box asks for a value instead of becoming 0; "Number to return" is checked before the design runs; a product size range is only required for a pair; and a clipboard that refuses the copy says so.
-- Choosing Save in the unsaved-changes prompt explains itself when the window has stopped responding, instead of leaving the window open and closing it at some later save.
+- Choosing Save in the unsaved-changes prompt explains itself when the window has stopped responding or crashed, instead of leaving the window open and closing it at some later save.
+- Restoring a version or running Auto Annotate keeps the annotations you chose to show; they used to be reset as if the sequence had just been opened.
+- A failure while the app starts is reported and the app quits, instead of staying behind with no window.
 - The same sequence added twice to an alignment gets a track of its own rather than sharing the first one's.
 - Packaged builds give the bundled Primer3 and aligners the permissions they need: installed from a .deb, they could not be run by anyone but root.
 

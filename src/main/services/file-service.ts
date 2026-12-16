@@ -248,14 +248,21 @@ export async function atomicWriteSequenceDocument(
     `.${path.basename(resolvedPath)}.${randomUUID()}.tmp`
   );
 
-  // A save replaces the file, so the replacement takes over the original's permissions: a
-  // group-writable file in a shared folder must stay group-writable after someone saves it.
-  const existingMode = await fs.stat(resolvedPath).then((stats) => stats.mode & 0o7777, () => undefined);
+  // A save replaces the file, so the replacement takes over the original's group and
+  // permissions: a group-writable file in a shared folder must stay writable for that group
+  // after someone saves it, also on Linux, where a new file gets the saver's own group.
+  const existing = await fs.stat(resolvedPath).then(
+    (stats) => ({ mode: stats.mode & 0o7777, gid: stats.gid }),
+    () => undefined
+  );
 
   try {
     await fs.writeFile(temporaryPath, contents, "utf8");
-    if (existingMode !== undefined && process.platform !== "win32") {
-      await fs.chmod(temporaryPath, existingMode).catch(() => undefined);
+    if (existing && process.platform !== "win32") {
+      // Group first: changing it can clear set-id bits that chmod then puts back.
+      const created = await fs.stat(temporaryPath);
+      if (created.gid !== existing.gid) await fs.chown(temporaryPath, -1, existing.gid).catch(() => undefined);
+      await fs.chmod(temporaryPath, existing.mode).catch(() => undefined);
     }
     try {
       await fs.rename(temporaryPath, resolvedPath);

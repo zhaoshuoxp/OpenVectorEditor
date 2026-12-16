@@ -44,7 +44,12 @@ const fake = vi.hoisted(() => {
       annotationVisibility?: Record<string, unknown>;
     }): void {
       if (update.sequenceDataHistory) this.state.sequenceDataHistory = update.sequenceDataHistory;
-      if (update.annotationVisibility) this.state.annotationVisibility = update.annotationVisibility;
+      // OVE deep-merges visibility into the object it already holds (lodash merge in
+      // redux/index.js customDeepMerge) and hides cut sites when a large sequence is loaded.
+      if (update.annotationVisibility) Object.assign(this.state.annotationVisibility, update.annotationVisibility);
+      if (update.sequenceData && String(update.sequenceData.sequence ?? "").length > 20) {
+        Object.assign(this.state.annotationVisibility, { cutsites: false });
+      }
       if (update.sequenceData) {
         const incoming = update.justPassingPartialSeqData
           ? { ...this.state.sequenceData, ...update.sequenceData }
@@ -235,5 +240,14 @@ describe("renaming after a save", () => {
     // The caller compares tokens and skips setName and markSaved when they differ.
     expect(session.contentToken()).not.toBe(tokenAtRequest);
     expect(session.isDirty()).toBe(true);
+  });
+});
+
+describe("replacing the document", () => {
+  it("keeps the annotations the user chose to show", () => {
+    const { session, editor } = mount(original);
+    editor.updateEditor({ annotationVisibility: { cutsites: true } });
+    session.updateDocument({ name: "plasmid", sequence: "ACGT".repeat(10), circular: true });
+    expect(editor.state.annotationVisibility.cutsites).toBe(true);
   });
 });

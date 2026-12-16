@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { HistoryService } from "../../src/main/services/history-service";
 import { PreferencesService } from "../../src/main/services/preferences-service";
 import {
@@ -200,6 +200,90 @@ describe("desktop persistence", () => {
       expect(new Set(names).size).toBe(12);
       // Saves are applied in the order they were made.
       expect(names).toEqual(Array.from({ length: 12 }, (_, index) => `v${11 - index}`));
+    });
+
+    it("lists the history after a record that failed, instead of failing with it", async () => {
+      const directory = await temporaryDirectory();
+      const history = new HistoryService(path.join(directory, "history"));
+      const filePath = path.join(directory, "a.gb");
+      await history.record(filePath, { name: "kept", sequence: "ACGT" });
+
+      // The next revision cannot be written (a full disk, say); a list waiting behind it used
+      // to fail with the write's own error.
+      const spy = vi.spyOn(fs, "writeFile").mockImplementationOnce((() =>
+        Promise.reject(Object.assign(new Error("disk full"), { code: "ENOSPC" }))) as typeof fs.writeFile);
+      try {
+        const failed = history.record(filePath, { name: "lost", sequence: "ACGT" });
+        const listed = history.list(filePath);
+        await expect(failed).rejects.toThrow("disk full");
+        expect((await listed).map(({ name }) => name)).toEqual(["kept"]);
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
+    it("leaves the index alone when it cannot be read for a reason other than being missing", async () => {
+      const directory = await temporaryDirectory();
+      const root = path.join(directory, "history");
+      const history = new HistoryService(root);
+      const filePath = path.join(directory, "a.gb");
+      await history.record(filePath, { name: "v1", sequence: "ACGT" });
+      await history.record(filePath, { name: "v2", sequence: "ACGT" });
+      const indexPath = path.join(root, keyOf(filePath), "index.json");
+      const index = await fs.readFile(indexPath, "utf8");
+
+      // An index another program holds open, or an EMFILE, used to read as "no history", and
+      // the record then wrote an index holding only itself.
+      const read = fs.readFile.bind(fs);
+      const spy = vi.spyOn(fs, "readFile").mockImplementation(((target: Parameters<typeof fs.readFile>[0], ...rest: unknown[]) => {
+        if (String(target) === indexPath) return Promise.reject(Object.assign(new Error("busy"), { code: "EBUSY" }));
+        return (read as (...args: unknown[]) => unknown)(target, ...rest);
+      }) as typeof fs.readFile);
+      try {
+        await expect(history.record(filePath, { name: "v3", sequence: "ACGT" })).rejects.toThrow("busy");
+      } finally {
+        spy.mockRestore();
+      }
+      expect(await fs.readFile(indexPath, "utf8")).toBe(index);
+      expect((await history.list(filePath)).map(({ name }) => name)).toEqual(["v2", "v1"]);
+    });
+
+    it("rebuilds a damaged index from the revisions beside it", async () => {
+      const directory = await temporaryDirectory();
+      const root = path.join(directory, "history");
+      const filePath = path.join(directory, "a.gb");
+      const history = new HistoryService(root);
+      await history.record(filePath, { name: "v1", sequence: "ACGT" });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      await history.record(filePath, { name: "v2", sequence: "ACGTA" });
+      await fs.writeFile(path.join(root, keyOf(filePath), "index.json"), "{ not json");
+
+      const fresh = new HistoryService(root);
+      expect((await fresh.list(filePath)).map(({ name, length }) => [name, length])).toEqual([["v2", 5], ["v1", 4]]);
+      // And recording carries on from it rather than starting over.
+      await fresh.record(filePath, { name: "v3", sequence: "A" });
+      expect((await fresh.list(filePath)).map(({ name }) => name)).toEqual(["v3", "v2", "v1"]);
+    });
+
+    it("removes revision and temporary files that no index lists", async () => {
+      const directory = await temporaryDirectory();
+      const root = path.join(directory, "history");
+      const history = new HistoryService(root);
+      const filePath = path.join(directory, "a.gb");
+      await history.record(filePath, { name: "v1", sequence: "ACGT" });
+      const folder = path.join(root, keyOf(filePath));
+      // What an app stopped mid-save leaves: a revision written but never indexed, a temporary
+      // file from an interrupted write, and an old-format history that was not removed.
+      await fs.writeFile(path.join(folder, "orphan-revision.json"), JSON.stringify({ name: "orphan" }));
+      await fs.writeFile(path.join(folder, "index.json.1234.tmp"), "partial");
+      await fs.writeFile(path.join(root, `${keyOf(filePath)}.json`), "[]");
+
+      await history.record(filePath, { name: "v2", sequence: "ACGT" });
+
+      const listed = await history.list(filePath);
+      expect((await revisionFiles(folder))).toEqual(listed.map(({ id }) => `${id}.json`).sort());
+      expect((await fs.readdir(folder)).sort()).toEqual(["index.json", ...listed.map(({ id }) => `${id}.json`)].sort());
+      await expect(fs.access(path.join(root, `${keyOf(filePath)}.json`))).rejects.toThrow();
     });
 
     it("reads back what an earlier instance stored", async () => {

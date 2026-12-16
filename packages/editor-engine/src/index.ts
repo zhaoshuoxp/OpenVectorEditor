@@ -415,6 +415,10 @@ export class TeselagenOveAdapter implements EditorEngine {
         annotationVisibility?: Record<string, unknown>;
         annotationLabelVisibility?: Record<string, unknown>;
       };
+      // OVE deep-merges these two into the objects it already holds, so they are copied before
+      // updateEditor overwrites them; restoring the originals afterwards would restore nothing.
+      const visibility = state.annotationVisibility && { ...state.annotationVisibility };
+      const labelVisibility = state.annotationLabelVisibility && { ...state.annotationLabelVisibility };
       // OVE's updateEditor never records an undo step, so the current document is pushed onto
       // the undo stack here: Undo then returns to it instead of skipping past it.
       const past = [...(state.sequenceDataHistory?.past ?? []), {
@@ -430,8 +434,8 @@ export class TeselagenOveAdapter implements EditorEngine {
       // updateEditor hides cut sites and translations on large sequences and labels on busy
       // ones; that suits a first load, not a document the user is already looking at.
       instance.updateEditor({
-        ...(state.annotationVisibility ? { annotationVisibility: state.annotationVisibility } : {}),
-        ...(state.annotationLabelVisibility ? { annotationLabelVisibility: state.annotationLabelVisibility } : {})
+        ...(visibility ? { annotationVisibility: visibility } : {}),
+        ...(labelVisibility ? { annotationLabelVisibility: labelVisibility } : {})
       });
     };
 
