@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises";
+import { patchParser } from "./scripts/patch-source.mjs";
 import { defineConfig } from "tsup";
 
 export default defineConfig({
@@ -17,5 +19,15 @@ export default defineConfig({
   splitting: false,
   dts: false,
   external: ["electron"],
+  noExternal: ["@teselagen/bio-parsers"],
+  esbuildPlugins: [{
+    name: "ove-parser",
+    setup(build) {
+      build.onLoad({ filter: /[\\/]@teselagen[\\/]bio-parsers[\\/]index\.js$/ }, async ({ path }) => ({
+        contents: patchParser(await readFile(path, "utf8")),
+        loader: "js"
+      }));
+    }
+  }],
   outExtension: () => ({ js: ".cjs" })
 });

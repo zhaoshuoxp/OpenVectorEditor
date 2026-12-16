@@ -612,3 +612,47 @@ test("a failed save on close keeps the document available for retry", async () =
   expect(basesOf(await fs.readFile(target, "utf8"))).toHaveLength(40);
   expect(page.isClosed()).toBe(false);
 });
+
+test("large documents compute hidden tracks on demand and preserve the full document on save", async () => {
+  const sequence = basesOf(await plasmid()).repeat(25);
+  const features = [
+    { id: "last", name: "Last", type: "misc_feature", start: sequence.length - 48, end: sequence.length - 1 },
+    { id: "wrapped", name: "Wrapped", type: "misc_feature", start: sequence.length - 12, end: 12 }
+  ];
+  const { application, page, directory, pageErrors } = await open({
+    "large.json": JSON.stringify({ sequence, features, circular: true, name: "large" })
+  }, "large.json");
+  const rows = page.locator(".veRowView [data-row-number]");
+  await expect(rows.first()).toBeVisible();
+  expect(page.workers()).toHaveLength(0);
+  const track = (name: string) => page.locator(`.ve-tool-container-${name}Tool`).getByRole("button").first();
+  for (const name of ["orf", "cutsite"]) {
+    const launched = page.waitForEvent("worker");
+    await track(name).click();
+    await launched;
+    await expect(page.locator(".oveAnalysisStatus")).toHaveCount(0);
+    await track(name).click();
+  }
+  const launched: string[] = [];
+  page.on("worker", worker => launched.push(worker.url()));
+  await track("cutsite").click();
+  await expect(page.locator(".oveAnalysisStatus")).toHaveCount(0);
+  expect(launched).toEqual([]);
+  await page.locator('[data-test="cutsiteToolDropdown"]').click();
+  const menu = page.locator(".veToolbarCutsiteFilterHolder");
+  await expect(menu).toBeVisible();
+  await expect(page.locator(".oveAnalysisStatus")).toHaveCount(0);
+  await menu.locator(".tg-select-clear-all").click();
+  await page.keyboard.press("Escape");
+  await expect(rows.locator(".veRowViewCutsite").first()).toBeVisible();
+  await page.locator('[data-test="jumpToEndButton"]').click();
+  await expect(rows.last().locator('[data-id="last"]').first()).toBeVisible();
+  await expect(rows.last().locator('[data-id="wrapped"]').first()).toBeVisible();
+  await save(page);
+  await expect(toast(page, "Sequence saved")).toBeVisible();
+  const saved = JSON.parse(await fs.readFile(path.join(directory, "large.json"), "utf8"));
+  expect(saved.sequence).toBe(sequence);
+  expect(Object.values(saved.features)).toEqual(expect.arrayContaining(features.map(f => expect.objectContaining(f))));
+  expect(saved).not.toHaveProperty("desktopAnalysis");
+  expect(pageErrors).toEqual([]);
+});

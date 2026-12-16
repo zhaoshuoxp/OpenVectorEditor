@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.4.2
+
+- Large DNA files open faster and use less memory. The sequence view loads rows and annotations as you scroll.
+- Cut sites and ORFs run in the background when needed. Reopening the cut site track reuses completed results for the current sequence and enzyme library.
+- Cut site filters skip unnecessary work. Dense tracks load visible sites on demand and retain the full counts and positions for inspection.
+
 ## 2.4.1
 
 - Import asks what to do with unsaved changes before replacing the document. Closing a new Clone Wizard result also prompts you to save it.
