@@ -488,6 +488,8 @@ test("two overlapping saves commit in the order requested", async () => {
   const io = await pauseIO(application, "rename", "pA11990.gb");
   await editSequence(page);
   await save(page);
+  // Hovering over Save during the paused write can put its tooltip over the Edit menu on macOS.
+  await page.mouse.move(400, 300);
   await io.wait();
   await editSequence(page);
   await save(page);
