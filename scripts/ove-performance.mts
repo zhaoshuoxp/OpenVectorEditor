@@ -143,7 +143,8 @@ export function ovePerformance(): Plugin {
       const result = id.endsWith("/@teselagen/ove/index.es.js") ? patchEditor(code)
         : this.environment.config.isWorker && id.endsWith("/@teselagen/sequence-utils/index.js") ? patchWorker(code)
         : null;
-      if (result) return {
+      if (!result) return null;
+      return {
         code: result.toString(),
         map: result.generateMap({ hires: "boundary", includeContent: true, source: id })
       };

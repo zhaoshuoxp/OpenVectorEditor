@@ -2,6 +2,8 @@
 
 ## 2.4.2
 
+- Version History rejects malformed checkpoints and keeps valid versions available during index recovery.
+- File dialogs remember the most recent folder when multiple windows save at the same time.
 - Updated Electron to 43.9.2 to block compromised eMudhra intermediate certificates (GHSA-jr5w-w6x2-84p9).
 - Large DNA files open faster and use less memory. The sequence view loads rows and annotations as you scroll.
 - Cut sites and ORFs run in the background when needed. Reopening the cut site track reuses completed results for the current sequence and enzyme library.

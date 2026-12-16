@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { promises as fs } from "node:fs";
 import path from "node:path";
-import type { DocumentRevision, RevisionSummary, SequenceDocument } from "@ove/contracts";
+import { sequenceDocumentSchema, type DocumentRevision, type RevisionSummary, type SequenceDocument } from "@ove/contracts";
 
 const maximumRevisions = 50;
 /** Older checkpoints are dropped once a file's history passes this size (the newest is always kept). */
@@ -37,7 +37,8 @@ export class HistoryService {
       const entry = (await this.readIndex(filePath)).find(({ id }) => id === revisionId);
       if (!entry) return null;
       try {
-        const document = JSON.parse(await fs.readFile(this.revisionPath(filePath, entry.id), "utf8")) as SequenceDocument;
+        const document: unknown = JSON.parse(await fs.readFile(this.revisionPath(filePath, entry.id), "utf8"));
+        if (!isCheckpoint(document, entry.length === 0) || summarize(document).length !== entry.length) return null;
         return { id: entry.id, savedAt: entry.savedAt, filePath: entry.filePath, document };
       } catch {
         return null;
@@ -67,7 +68,10 @@ export class HistoryService {
     const index = await this.readIndex(filePath);
 
     const id = randomUUID();
-    const contents = JSON.stringify(document);
+    // A new blank document may omit the sequence. Persist it explicitly so a
+    // damaged revision missing its contents cannot masquerade as a blank one.
+    const contents = JSON.stringify(document.sequence === undefined && document.proteinSequence === undefined
+      ? { ...document, sequence: "" } : document);
     await writeAtomically(this.revisionPath(filePath, id), contents);
     index.unshift({
       id,
@@ -135,7 +139,8 @@ export class HistoryService {
       try {
         const location = path.join(directory, name);
         const [contents, stats] = await Promise.all([fs.readFile(location, "utf8"), fs.stat(location)]);
-        const document = JSON.parse(contents) as SequenceDocument;
+        const document: unknown = JSON.parse(contents);
+        if (!isCheckpoint(document)) continue;
         entries.push({
           id: name.slice(0, -".json".length),
           savedAt: stats.mtime.toISOString(),
@@ -170,7 +175,8 @@ export class HistoryService {
     const index: IndexEntry[] = [];
     for (const revision of revisions.slice(0, maximumRevisions)) {
       // One entry that cannot be a file name of ours must not make the rest of the history unreadable.
-      if (!revision || typeof revision.id !== "string" || !/^[\w-]+$/.test(revision.id) || !revision.document) continue;
+      if (!revision || typeof revision.id !== "string" || !/^[\w-]+$/.test(revision.id) ||
+          revision.id === "index" || !isCheckpoint(revision.document)) continue;
       const contents = JSON.stringify(revision.document);
       await writeAtomically(this.revisionPath(filePath, revision.id), contents);
       index.push({
@@ -209,6 +215,14 @@ export class HistoryService {
   }
 }
 
+function isCheckpoint(value: unknown, knownEmpty = false): value is SequenceDocument {
+  const parsed = sequenceDocumentSchema.safeParse(value);
+  if (!parsed.success) return false;
+  const { sequence, proteinSequence, isProtein } = parsed.data;
+  return (knownEmpty || typeof sequence === "string" || typeof proteinSequence === "string") &&
+    (isProtein === undefined || typeof isProtein === "boolean");
+}
+
 function summarize(document: SequenceDocument): Pick<RevisionSummary, "name" | "length" | "isProtein"> {
   const isProtein = document.isProtein === true;
   const sequence = isProtein ? document.proteinSequence ?? document.sequence : document.sequence;
@@ -218,7 +232,7 @@ function summarize(document: SequenceDocument): Pick<RevisionSummary, "name" | "
 function isIndexEntry(value: unknown): value is IndexEntry {
   if (typeof value !== "object" || value === null) return false;
   const entry = value as Partial<IndexEntry>;
-  return typeof entry.id === "string" && /^[\w-]+$/.test(entry.id) && typeof entry.savedAt === "string" &&
+  return typeof entry.id === "string" && entry.id !== "index" && /^[\w-]+$/.test(entry.id) && typeof entry.savedAt === "string" &&
     typeof entry.filePath === "string" && typeof entry.isProtein === "boolean" && typeof entry.name === "string" &&
     typeof entry.length === "number" && typeof entry.bytes === "number" && entry.bytes >= 0;
 }

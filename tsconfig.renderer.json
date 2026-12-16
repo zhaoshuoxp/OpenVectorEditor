@@ -14,6 +14,7 @@
     "types/**/*.d.ts",
     "vite.config.mts",
     "vitest.config.mts",
-    "test/**/*.ts"
+    "test/**/*.ts",
+    "test/**/*.tsx"
   ]
 }

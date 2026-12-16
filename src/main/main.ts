@@ -29,7 +29,6 @@ import {
   type PrimerDesignRequest,
   type SaveDocumentRequest,
   type SaveDocumentResult,
-  type SequenceDocument,
   type ThemeMode,
   type UpdateStatus
 } from "@ove/contracts";

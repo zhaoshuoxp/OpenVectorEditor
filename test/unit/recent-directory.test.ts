@@ -2,7 +2,7 @@
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { RecentDirectory } from "../../src/main/services/recent-directory";
 
 const directories: string[] = [];
@@ -33,6 +33,29 @@ describe("last used folder", () => {
     const nextLaunch = new RecentDirectory(statePath);
     await nextLaunch.load();
     expect(nextLaunch.current()).toBe(plasmids);
+  });
+
+  it("keeps the newest directory when the first write finishes slowly", async () => {
+    const root = await temporaryDirectory();
+    const state = path.join(root, "state.json");
+    const latest = path.join(root, "latest");
+    await fs.mkdir(latest);
+    const recent = new RecentDirectory(state);
+    const writeFile = fs.writeFile.bind(fs);
+    const spy = vi.spyOn(fs, "writeFile").mockImplementationOnce(async (...args) => {
+      await new Promise<void>(resolve => { setTimeout(resolve, 50); });
+      await writeFile(...args);
+    });
+    try {
+      const first = recent.remember(path.join(root, "first.gb"));
+      await vi.waitFor(() => expect(spy).toHaveBeenCalled(), { interval: 2 });
+      await Promise.all([first, recent.remember(path.join(latest, "second.gb"))]);
+    } finally {
+      spy.mockRestore();
+    }
+    const reloaded = new RecentDirectory(state);
+    await reloaded.load();
+    expect(reloaded.current()).toBe(latest);
   });
 
   it("forgets a folder that no longer exists and ignores a damaged state file", async () => {

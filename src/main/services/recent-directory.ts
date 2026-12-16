@@ -7,6 +7,7 @@ import path from "node:path";
  */
 export class RecentDirectory {
   private directory: string | undefined;
+  private writes = Promise.resolve();
 
   public constructor(private readonly statePath: string) {}
 
@@ -25,10 +26,15 @@ export class RecentDirectory {
   }
 
   /** Remembers the folder that holds `filePath`. Failing to store it never fails the caller. */
-  public async remember(filePath: string): Promise<void> {
+  public remember(filePath: string): Promise<void> {
     const directory = path.dirname(path.resolve(filePath));
-    if (directory === this.directory) return;
+    if (directory === this.directory) return this.writes;
     this.directory = directory;
+    this.writes = this.writes.then(() => this.persist(directory));
+    return this.writes;
+  }
+
+  private async persist(directory: string): Promise<void> {
     try {
       await fs.mkdir(path.dirname(this.statePath), { recursive: true });
       await fs.writeFile(this.statePath, JSON.stringify({ directory }, null, 2), "utf8");

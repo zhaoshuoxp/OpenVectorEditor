@@ -262,6 +262,38 @@ describe("desktop persistence", () => {
       expect((await history.list(filePath)).map(({ name }) => name)).toEqual(["v2", "v1"]);
     });
 
+    it("retains blank checkpoints but refuses a missing or truncated sequence", async () => {
+      const root = await temporaryDirectory();
+      const history = new HistoryService(root);
+      const file = path.join(root, "test.json");
+      await history.record(file, { name: "empty" });
+      await history.record(file, { name: "complete", sequence: "AA" });
+      const [complete, empty] = await history.list(file);
+      expect((await history.get(file, empty!.id))?.document.sequence).toBe("");
+      const target = path.join(root, keyOf(file), complete!.id + ".json");
+      await fs.writeFile(target, '{"name":"complete"}');
+      expect(await history.get(file, complete!.id)).toBeNull();
+      await fs.writeFile(target, '{"name":"complete","sequence":"A"}');
+      expect(await history.get(file, complete!.id)).toBeNull();
+    });
+
+    it("isolates malformed checkpoint data during restore and index recovery", async () => {
+      const root = await temporaryDirectory();
+      const history = new HistoryService(root);
+      const file = path.join(root, "test.json");
+      await history.record(file, { name: "good", sequence: "A" });
+      await history.record(file, { name: "damaged", sequence: "AA" });
+      const [damaged, good] = await history.list(file);
+      const folder = path.join(root, keyOf(file));
+      const checkpoint = path.join(folder, damaged!.id + ".json");
+      await fs.writeFile(checkpoint, '{"sequence": 42}');
+      expect(await history.get(file, damaged!.id)).toBeNull();
+      await fs.writeFile(checkpoint, "null");
+      await fs.writeFile(path.join(folder, "index.json"), "broken");
+      expect((await history.list(file)).map(entry => entry.id)).toEqual([good!.id]);
+      expect((await history.get(file, good!.id))?.document.sequence).toBe("A");
+    });
+
     it("rebuilds a damaged index from the revisions beside it", async () => {
       const directory = await temporaryDirectory();
       const root = path.join(directory, "history");

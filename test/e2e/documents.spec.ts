@@ -619,7 +619,7 @@ test("large documents compute hidden tracks on demand and preserve the full docu
     { id: "last", name: "Last", type: "misc_feature", start: sequence.length - 48, end: sequence.length - 1 },
     { id: "wrapped", name: "Wrapped", type: "misc_feature", start: sequence.length - 12, end: 12 }
   ];
-  const { application, page, directory, pageErrors } = await open({
+  const { page, directory, pageErrors } = await open({
     "large.json": JSON.stringify({ sequence, features, circular: true, name: "large" })
   }, "large.json");
   const rows = page.locator(".veRowView [data-row-number]");
