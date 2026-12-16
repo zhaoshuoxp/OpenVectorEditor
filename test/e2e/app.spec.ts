@@ -58,19 +58,20 @@ test("keeps the native application menu and editor menu", async () => {
 test("defaults the circular label size to 125%", async () => {
   expect(await page.evaluate(() => window.localStorage.getItem("labelSize"))).toBe("10");
   const editorMenu = page.locator(".veMenuBarContainer");
-  await editorMenu.getByRole("button", { name: "View" }).click();
-  // Blueprint opens submenus on a hover delay that is longer on a cold start, so retry each hop.
-  const openSubmenu = async (parent: RegExp, child: RegExp) => {
-    const childItem = page.locator(".bp3-menu-item").filter({ hasText: child });
-    await expect(async () => {
-      await page.locator(".bp3-menu-item").filter({ hasText: parent }).hover();
-      await expect(childItem.first()).toBeVisible({ timeout: 1_000 });
-    }).toPass();
-  };
-  await openSubmenu(/^Labels/, /^Circular Label Size/);
-  await openSubmenu(/^Circular Label Size/, /^125%$/);
-  const checked = page.locator(".bp3-menu-item").filter({ has: page.locator(".bp3-icon-small-tick") });
-  await expect(checked.filter({ hasText: /^125%$/ })).toBeVisible();
+  const view = editorMenu.getByRole("button", { name: "View" });
+  const items = page.locator(".bp3-menu-item");
+  const labels = items.filter({ hasText: /^Labels/ });
+  const size = items.filter({ hasText: /^Circular Label Size/ });
+  const selected = items.filter({ hasText: /^125%$/, has: page.locator(".bp3-icon-small-tick") });
+  // Blueprint can close a parent while positioning its submenu. Retry the whole path.
+  await view.click();
+  await expect(labels).toBeVisible();
+  await expect(async () => {
+    if (!await labels.isVisible()) await view.click({ timeout: 2_000 });
+    await labels.hover({ timeout: 2_000 });
+    await size.hover({ timeout: 2_000 });
+    await expect(selected).toBeVisible({ timeout: 1_500 });
+  }).toPass({ timeout: 20_000 });
   await page.keyboard.press("Escape");
   await page.keyboard.press("Escape");
 });

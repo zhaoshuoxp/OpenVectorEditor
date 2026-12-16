@@ -2,6 +2,7 @@
 
 ## 2.4.2
 
+- Updated Electron to 43.9.2 to block compromised eMudhra intermediate certificates (GHSA-jr5w-w6x2-84p9).
 - Large DNA files open faster and use less memory. The sequence view loads rows and annotations as you scroll.
 - Cut sites and ORFs run in the background when needed. Reopening the cut site track reuses completed results for the current sequence and enzyme library.
 - Cut site filters skip unnecessary work. Dense tracks load visible sites on demand and retain the full counts and positions for inspection.
