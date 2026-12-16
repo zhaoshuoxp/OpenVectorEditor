@@ -2,6 +2,7 @@ export { cleanPastedSequence, type CleanedSequence, type PastedFormat } from "./
 export {
   cutBackbone,
   cutsInInsert,
+  describeBackboneBalance,
   describeInsertCuts,
   digestSequence,
   findEnzyme,
@@ -24,6 +25,7 @@ export {
 } from "./diagnostic";
 export {
   buildClone,
+  endsPair,
   type CloneRequest,
   type CloneResult,
   type CloningMethod,
@@ -36,6 +38,9 @@ export {
   cloningPrimer3Request,
   meltingPoint,
   DEFAULT_ANNEALING,
+  PRIMER3_MAX_SIZE,
+  PRIMER3_MIN_TEMPLATE,
+  primer3Unavailable,
   type AnnealingLimits,
   type CloningPrimer,
   type CloningPrimerSet

@@ -269,6 +269,23 @@ export function cutBackbone({ sequence, upstream, downstream }: BackboneOptions)
   };
 }
 
+/**
+ * Words for a digest that removes more than it keeps, or null when the backbone is the larger
+ * piece. The backbone is read from the downstream cut round to the upstream one, so choosing the
+ * two sites in the opposite order of the vector keeps the short stretch between them and throws
+ * the rest of the plasmid away. A vector with a large dropout cassette can do the same on
+ * purpose, which is why this is a warning and not an error.
+ */
+export function describeBackboneBalance(backbone: Backbone): string | null {
+  if (backbone.removed.length <= backbone.sequence.length) return null;
+  return (
+    `The digest removes ${backbone.removed.length} bp and keeps only ${backbone.sequence.length} bp as the backbone. ` +
+    "Upstream is the site that comes first on the vector; with the two sites the other way round the " +
+    "stretch between them is kept and the rest of the plasmid is lost. To put the insert in the other " +
+    "way round, keep the order and use the reverse complement option."
+  );
+}
+
 export function rotate(sequence: string, position: number): string {
   const offset = ((position % sequence.length) + sequence.length) % sequence.length;
   return sequence.slice(offset) + sequence.slice(0, offset);

@@ -120,33 +120,37 @@ function reverseComplementBases(sequence: string): string {
   return Array.from(sequence).reverse().map((base) => complement[base] ?? "N").join("");
 }
 
-/** Positions covered by a range that may run across the origin. */
-function positions(length: number, start: number, end: number): Set<number> {
-  const covered = new Set<number>();
-  if (!Number.isInteger(length) || length <= 0) return covered;
-  let index = ((start % length) + length) % length;
-  const last = ((end % length) + length) % length;
-  // Bounded by the sequence length: a range that never meets its end must not spin forever.
-  for (let step = 0; step < length; step += 1) {
-    covered.add(index);
-    if (index === last) break;
-    index = (index + 1) % length;
-  }
-  return covered;
+/** Inclusive stretches of a circular sequence a range covers: two when it runs across the origin. */
+function segments(length: number, start: number, end: number): Array<[number, number]> {
+  if (!Number.isInteger(length) || length <= 0) return [];
+  const from = ((start % length) + length) % length;
+  const to = ((end % length) + length) % length;
+  return from <= to ? [[from, to]] : [[from, length - 1], [0, to]];
 }
 
+/** Whether two ranges of a circular sequence share a base. Either may run across the origin. */
+export function rangesOverlap(length: number, first: [number, number], second: [number, number]): boolean {
+  const others = segments(length, second[0], second[1]);
+  return segments(length, first[0], first[1]).some(([from, to]) =>
+    others.some(([otherFrom, otherTo]) => from <= otherTo && otherFrom <= to));
+}
+
+/** Whether `outer` holds every base of `inner`. Either may run across the origin. */
+export function rangeCovers(length: number, outer: [number, number], inner: [number, number]): boolean {
+  const held = segments(length, outer[0], outer[1]);
+  // A range that ends right before it starts has gone all the way round: its two stretches meet
+  // at the origin, so a range lying across that point is held by both together.
+  if (held.length === 2 && held[0]![0] === held[1]![1] + 1) return true;
+  return segments(length, inner[0], inner[1]).every(([from, to]) =>
+    held.some(([outerFrom, outerTo]) => outerFrom <= from && to <= outerTo));
+}
+
+// Compared as ranges, not base by base: a clone of 100 kb holds thousands of ORFs, and walking
+// the insert for each of them made the check slower than the digest it follows.
 function overlaps(length: number, orf: RawOrf, insertStart: number, insertEnd: number): boolean {
-  const inserted = positions(length, insertStart, insertEnd);
-  for (const index of positions(length, orf.start, orf.end)) {
-    if (inserted.has(index)) return true;
-  }
-  return false;
+  return rangesOverlap(length, [orf.start, orf.end], [insertStart, insertEnd]);
 }
 
 function covers(length: number, orf: RawOrf, insertStart: number, insertEnd: number): boolean {
-  const covered = positions(length, orf.start, orf.end);
-  for (const index of positions(length, insertStart, insertEnd)) {
-    if (!covered.has(index)) return false;
-  }
-  return true;
+  return rangeCovers(length, [orf.start, orf.end], [insertStart, insertEnd]);
 }

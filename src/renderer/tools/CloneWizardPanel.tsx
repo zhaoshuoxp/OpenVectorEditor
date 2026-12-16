@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { PrimerDesignRequest, PrimerDesignResult, SequenceDocument } from "@ove/contracts";
 import {
   annealingFromPrimer3,
@@ -10,6 +10,7 @@ import {
   cloningPrimer3Request,
   cutBackbone,
   cutsInInsert,
+  describeBackboneBalance,
   describeInsertCuts,
   describeMcs,
   digestSequence,
@@ -17,6 +18,8 @@ import {
   listEnzymes,
   mcsLabel,
   mcsRegionAt,
+  PRIMER3_MAX_SIZE,
+  primer3Unavailable,
   recommendDigests,
   reverseComplement,
   type CloneResult,
@@ -133,11 +136,30 @@ export function CloneWizardPanel({ document, close, designPrimers, openClone }: 
     setIsError(error);
   };
 
+  // Counts primer designs and every change of what they depend on. Primer3 runs in another
+  // process, so the insert, the enzymes or the method can change while it is working; the
+  // answer then belongs to a design that is no longer on screen and must not replace it.
+  const primerRequest = useRef(0);
+  const primersPending = useRef(false);
+
   // Primers belong to one insert cut with one pair of enzymes; keeping them after any of that
   // changes would show a pair that neither amplifies the insert nor fits the vector.
   useEffect(() => {
+    primerRequest.current += 1;
+    if (primersPending.current) {
+      // The request in flight is abandoned, so the panel is released at once instead of
+      // waiting for Primer3 to finish a result that will be thrown away.
+      primersPending.current = false;
+      setBusy(false);
+      setStatus("The insert or the cloning settings changed while the primers were being designed, so that result was dropped. Design the primers again.");
+      setIsError(false);
+    }
     setPrimers(null);
-  }, [insert, method, upstreamKey, downstreamKey, protective, overlapLength]);
+  }, [insert, method, upstreamKey, downstreamKey, protective, overlapLength, vectorSequence]);
+  // A result that arrives after the panel is closed has nowhere to go.
+  useEffect(() => () => {
+    primerRequest.current += 1;
+  }, []);
 
   const upstream = options.find(({ key }) => key === upstreamKey)?.site;
   const downstream = downstreamKey
@@ -181,6 +203,8 @@ export function CloneWizardPanel({ document, close, designPrimers, openClone }: 
     () => upstream && downstream ? cutBackbone({ sequence: vectorSequence, upstream, downstream }) : null,
     [vectorSequence, upstream, downstream]
   );
+  // Sites chosen in the opposite order of the vector keep the stretch between them, not the plasmid.
+  const balanceWarning = backbone ? describeBackboneBalance(backbone) : null;
 
   const preview = useMemo((): { clone: CloneResult } | { error: string } | null => {
     if (!upstream || !downstream || !insert) return null;
@@ -212,6 +236,7 @@ export function CloneWizardPanel({ document, close, designPrimers, openClone }: 
   const insertStart = clone?.insertStart ?? 0;
   const insertEnd = clone?.insertEnd ?? 0;
   const orientationUnknown = clone?.orientationUnknown ?? false;
+  const oppositeClone = clone?.oppositeOrientation;
 
   // Screening enzymes are worth suggesting only for a clone that exists; the search digests the
   // clone, the vector and, when the direction is in doubt, the clone the other way round.
@@ -223,11 +248,12 @@ export function CloneWizardPanel({ document, close, designPrimers, openClone }: 
       insertStart,
       insertEnd,
       orientationUnknown,
+      ...(oppositeClone ? { oppositeClone } : {}),
       ...(method === "ligation" && upstream && downstream
         ? { releaseWith: [upstream.enzyme, downstream.enzyme] }
         : {})
     });
-  }, [suggestDigests, cloneSequence, vectorSequence, insertStart, insertEnd, orientationUnknown, method, upstream, downstream]);
+  }, [suggestDigests, cloneSequence, vectorSequence, insertStart, insertEnd, orientationUnknown, oppositeClone, method, upstream, downstream]);
   const frameCheck = useMemo((): OrfCheck | null => {
     if (!checkFrame || !clone) return null;
     return checkClonedOrf(clone.document.sequence ?? "", clone.insertStart, clone.insertEnd);
@@ -243,6 +269,9 @@ export function CloneWizardPanel({ document, close, designPrimers, openClone }: 
       return;
     }
     const limits = { targetTm, minLength, maxLength };
+    const requestId = ++primerRequest.current;
+    const superseded = (): boolean => primerRequest.current !== requestId;
+    primersPending.current = true;
     setBusy(true);
     try {
       let anneal: { forward: string; reverse: string; tm?: { forward?: number; reverse?: number } } = {
@@ -250,7 +279,12 @@ export function CloneWizardPanel({ document, close, designPrimers, openClone }: 
         reverse: annealingRegion(insert, limits, false)
       };
       const notes: string[] = [];
-      if (usePrimer3) {
+      const unavailable = usePrimer3 ? primer3Unavailable(insert, limits) : null;
+      if (unavailable) notes.push(unavailable);
+      if (usePrimer3 && !unavailable) {
+        if (limits.maxLength > PRIMER3_MAX_SIZE) {
+          notes.push(`Primer3 designs primers of up to ${PRIMER3_MAX_SIZE} bases, so it was asked for no more than that.`);
+        }
         say("Running primer3_core…");
         try {
           const result = await designPrimers(cloningPrimer3Request(insert, limits));
@@ -274,6 +308,9 @@ export function CloneWizardPanel({ document, close, designPrimers, openClone }: 
         } catch (error) {
           notes.push(`${describeError(error, "Primer3 failed")}. The annealing regions were chosen by melting temperature instead.`);
         }
+        // Whatever Primer3 said, it was about the insert and enzymes of the request, which may
+        // have changed meanwhile. The change has already cleared the panel and said so.
+        if (superseded()) return;
       }
       const designed = buildCloningPrimers({
         method,
@@ -291,7 +328,12 @@ export function CloneWizardPanel({ document, close, designPrimers, openClone }: 
       setPrimers({ ...designed, notes: [...notes, ...designed.notes] });
       say(`Designed a primer pair for a ${designed.ampliconLength} bp product.`);
     } finally {
-      setBusy(false);
+      // A superseded request no longer owns the busy flag: the change that dropped it has
+      // already cleared it, and a newer request may have set it again.
+      if (!superseded()) {
+        primersPending.current = false;
+        setBusy(false);
+      }
     }
   };
 
@@ -396,6 +438,7 @@ export function CloneWizardPanel({ document, close, designPrimers, openClone }: 
                     : `Ends: ${endLabel(upstream!)} and ${endLabel(downstream!)}.`}
                 </p>
               )}
+              {balanceWarning && <p className="cloneWarning" data-testid="digest-balance">{balanceWarning}</p>}
               {multipleCuts.map((warning) => (
                 <p key={warning} className="cloneWarning" data-testid="digest-warning">{warning}</p>
               ))}

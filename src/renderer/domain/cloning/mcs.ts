@@ -39,7 +39,9 @@ export interface McsRegion {
 const CLUSTER_WINDOW = 150;
 const CLUSTER_MINIMUM = 4;
 
-const MCS_NAME = /\b(mcs\d*|polylinker|multiple[\s_-]*cloning[\s_-]*(site|region))\b/i;
+// Bounded by anything that is not a letter or digit rather than by \b, which counts the underscore
+// as part of a word and so misses MCS_1, T7_MCS and pUC19_MCS.
+const MCS_NAME = /(?:^|[^a-z0-9])(?:mcs\d*|polylinker|multiple[\s_-]*cloning[\s_-]*(?:site|region))(?![a-z0-9])/i;
 
 /** True for the name of a polylinker annotation, whatever the vector's author called it. */
 export function isMcsName(name: unknown): boolean {
@@ -70,23 +72,55 @@ export function findMcsRegions(document: SequenceDocument, digest: EnzymeDigest[
   return cluster ? [cluster] : [];
 }
 
-/** Enzymes that recognise the same place are one site; the shortest name stands for them. */
+interface CutGroup {
+  start: number;
+  end: number;
+  topSnip: number;
+  cutters: Cutter[];
+}
+
+/**
+ * Enzymes that cut in the same place are one site; the usual name stands for them. Enzymes that
+ * read the same bases but cut them differently (SmaI and XmaI, SalI and AccI) are different
+ * choices for the cloning, so the cut itself is part of the key, not only where the site starts.
+ * A cut that no enzyme with a usual name makes is not worth a place of its own in the summary, and
+ * is listed with the main one.
+ */
 function groupByPosition(digest: EnzymeDigest[]): McsSite[] {
-  const byPosition = new Map<number, { start: number; end: number; cutters: Cutter[] }>();
+  const byCut = new Map<string, CutGroup>();
   for (const { enzyme, sites } of digest) {
     if (sites.length !== 1 || sites[0]!.unusable) continue;
     const site = sites[0]!;
     const cutter = { name: enzyme.name, site: enzyme.site, aliases: enzyme.aliases };
-    const existing = byPosition.get(site.start);
+    const key = `${site.start}:${site.end}:${site.topSnip}:${site.bottomSnip}`;
+    const existing = byCut.get(key);
     if (existing) existing.cutters.push(cutter);
-    else byPosition.set(site.start, { start: site.start, end: site.end, cutters: [cutter] });
+    else byCut.set(key, { start: site.start, end: site.end, topSnip: site.topSnip, cutters: [cutter] });
   }
-  return [...byPosition.values()]
+
+  const byPlace = new Map<string, CutGroup[]>();
+  for (const group of byCut.values()) {
+    const key = `${group.start}:${group.end}`;
+    byPlace.set(key, [...(byPlace.get(key) ?? []), group]);
+  }
+  const groups: CutGroup[] = [];
+  for (const cuts of byPlace.values()) {
+    const usual = cuts.filter(({ cutters }) => cutters.some((cutter) => usualRank(cutter) < 2));
+    const kept = usual.length ? usual : [cuts[0]!];
+    kept[0]!.cutters.push(...cuts.filter((cut) => !kept.includes(cut)).flatMap(({ cutters }) => cutters));
+    groups.push(...kept);
+  }
+  return groups
+    .sort((first, second) => first.start - second.start || first.topSnip - second.topSnip)
     .map(({ start, end, cutters }) => {
       const names = [...cutters].sort(byUsualName).map(({ name }) => name);
       return { start, end, primary: names[0]!, names };
-    })
-    .sort((first, second) => first.start - second.start);
+    });
+}
+
+/** 0 for a name a protocol uses, 1 for one that answers to such a name, 2 for the rest. */
+function usualRank({ name, aliases }: Cutter): number {
+  return isCommonEnzyme(name) ? 0 : aliases.some((alias) => isCommonEnzyme(alias)) ? 1 : 2;
 }
 
 /**
@@ -95,26 +129,29 @@ function groupByPosition(digest: EnzymeDigest[]): McsSite[] {
  * as AfaI. Then an exact recognition site over a degenerate one, then the shorter name.
  */
 function byUsualName(first: Cutter, second: Cutter): number {
-  const rank = ({ name, aliases }: Cutter) =>
-    isCommonEnzyme(name) ? 0 : aliases.some((alias) => isCommonEnzyme(alias)) ? 1 : 2;
   const exact = ({ site }: Cutter) => (/^[ACGT]+$/i.test(site) ? 0 : 1);
   return (
-    rank(first) - rank(second) ||
+    usualRank(first) - usualRank(second) ||
     exact(first) - exact(second) ||
     first.name.length - second.name.length ||
     first.name.localeCompare(second.name)
   );
 }
 
-/** The window of CLUSTER_WINDOW bases holding the most cut positions. */
+/**
+ * The window of CLUSTER_WINDOW bases holding the most places that are recognised. Enzymes that read
+ * the same bases and cut them differently are separate sites to choose from but one place, so
+ * they do not make a stretch look denser than it is.
+ */
 function densestCluster(sites: McsSite[]): McsRegion | null {
-  let best: { from: number; to: number } | null = null;
+  let best: { from: number; to: number; places: number } | null = null;
   for (let from = 0; from < sites.length; from += 1) {
     let to = from;
     while (to + 1 < sites.length && sites[to + 1]!.start - sites[from]!.start <= CLUSTER_WINDOW) to += 1;
-    if (!best || to - from > best.to - best.from) best = { from, to };
+    const places = new Set(sites.slice(from, to + 1).map(({ start }) => start)).size;
+    if (!best || places > best.places) best = { from, to, places };
   }
-  if (!best || best.to - best.from + 1 < CLUSTER_MINIMUM) return null;
+  if (!best || best.places < CLUSTER_MINIMUM) return null;
   const inside = sites.slice(best.from, best.to + 1);
   return {
     start: inside[0]!.start,

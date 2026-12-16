@@ -23,6 +23,8 @@ const MIN_RELEASE_BAND = 100;
 const FINE_GEL_BAND = 250;
 const MIN_GAP = 100;
 const RELATIVE_GAP = 0.1;
+/** Two small bands closer than this are one band to the eye (see sameBand). */
+const MIN_SAME_BAND_GAP = 10;
 /** More cuts than this and the pattern is a smear rather than something to count. */
 const MAX_FRAGMENTS = 4;
 
@@ -50,6 +52,12 @@ export interface DiagnosticRequest {
   releaseWith?: string[];
   /** Set when the insert could have gone in either way round. */
   orientationUnknown?: boolean;
+  /**
+   * The clone with the insert ligated the other way round (CloneResult.oppositeOrientation).
+   * Without it the insert alone is reversed in place, which is exact only when one palindromic
+   * enzyme cut both ends: two enzymes with the same overhang leave hybrid junctions instead.
+   */
+  oppositeClone?: string;
   /** How many digests to offer. */
   limit?: number;
 }
@@ -65,7 +73,14 @@ export function recommendDigests(request: DiagnosticRequest): DiagnosticDigest[]
 
   const release = releaseDigest(request, clone, vector, cloneSites, vectorSites);
   const orientation = request.orientationUnknown
-    ? orientationDigest(clone, vector, flipInsert(clone, request.insertStart, request.insertEnd), cloneSites, vectorSites)
+    ? orientationDigest(
+      clone,
+      vector,
+      request.oppositeClone?.toUpperCase() ?? flipInsert(clone, request.insertStart, request.insertEnd),
+      enzymes,
+      cloneSites,
+      vectorSites
+    )
     : null;
   const found = [release, orientation, ...fingerprints(clone, vector, cloneSites, vectorSites, [release, orientation])]
     .filter((digest): digest is DiagnosticDigest => digest !== null);
@@ -83,13 +98,15 @@ function releaseDigest(
   request: DiagnosticRequest,
   clone: string,
   vector: string,
-  cloneSites: Map<string, CutSite[]>,
-  vectorSites: Map<string, CutSite[]>
+  cloneSites: SiteMaps,
+  vectorSites: SiteMaps
 ): DiagnosticDigest | null {
   const names = [...new Set(request.releaseWith ?? [])];
   if (!names.length || names.length > 2) return null;
   // Two cuts and no more: one from each enzyme of a double digest, or both from a single one.
-  const sites = names.flatMap((name) => cloneSites.get(name) ?? []);
+  // The enzymes are looked up under the names they were chosen by, not the name that stands for
+  // their isoschizomers in a screening digest.
+  const sites = names.flatMap((name) => sitesOf(cloneSites.all, name));
   if (sites.length !== 2) return null;
   const fragments = fragmentsFrom(sites, clone.length);
   if (fragments.length !== 2) return null;
@@ -99,10 +116,16 @@ function releaseDigest(
   // The released band has to be the insert, visible, and clear of the backbone it runs beside.
   if (Math.abs(band - insertLength) > insertLength / 2 + 50) return null;
   if (fragments.some((fragment) => fragment < MIN_RELEASE_BAND) || !apart(fragments[0]!, fragments[1]!)) return null;
+  // ...and it has to be a band the parent vector does not give with the same cuts: re-ligated
+  // vector shows its own stuffer where the insert should be, which is what this digest is for.
+  // Only a stuffer of about the insert's size defeats that; a band half as long or twice as long
+  // is told apart on any gel, so the usual gap between screening bands is not asked for here.
+  const vectorFragments = fragmentsFrom(names.flatMap((name) => sitesOf(vectorSites.all, name)), vector.length);
+  if (vectorFragments.some((fragment) => fragment >= MIN_RELEASE_BAND && sameBand(fragment, band))) return null;
   return {
     enzymes: names,
     fragments,
-    vectorFragments: fragmentsFrom(names.flatMap((name) => vectorSites.get(name) ?? []), vector.length),
+    vectorFragments,
     purpose: "release",
     tells: `Cuts the insert back out as a ${band} bp band, which the parent vector cannot give.`
       + (band < FINE_GEL_BAND ? " Run it on a 1.5-2% gel." : "")
@@ -113,16 +136,18 @@ function releaseDigest(
 function fingerprints(
   clone: string,
   vector: string,
-  cloneSites: Map<string, CutSite[]>,
-  vectorSites: Map<string, CutSite[]>,
+  cloneSites: SiteMaps,
+  vectorSites: SiteMaps,
   already: Array<DiagnosticDigest | null>
 ): DiagnosticDigest[] {
   const candidates: Array<{ digest: DiagnosticDigest; score: number }> = [];
-  for (const [name, sites] of cloneSites) {
+  for (const [name, sites] of cloneSites.representative) {
     if (sites.length < 2 || sites.length > MAX_FRAGMENTS) continue;
     const fragments = fragmentsFrom(sites, clone.length);
     if (!resolvable(fragments)) continue;
-    const vectorFragments = fragmentsFrom(vectorSites.get(name) ?? [], vector.length);
+    // The vector's own entry for this enzyme, whichever name stands for its group there: the
+    // two sequences group the enzymes differently once the insert adds a site only one reads.
+    const vectorFragments = fragmentsFrom(sitesOf(vectorSites.all, name), vector.length);
     if (!patternDiffers(fragments, vectorFragments)) continue;
     candidates.push({
       score: (isCommonEnzyme(name) ? 1000 : 0) + (fragments.length === 2 ? 20 : 10) - name.length,
@@ -145,22 +170,23 @@ function orientationDigest(
   clone: string,
   vector: string,
   flipped: string,
-  cloneSites: Map<string, CutSite[]>,
-  vectorSites: Map<string, CutSite[]>
+  enzymes: Enzyme[],
+  cloneSites: SiteMaps,
+  vectorSites: SiteMaps
 ): DiagnosticDigest | null {
-  const flippedSites = sitesByEnzyme(flipped, listEnzymes().filter((enzyme) => !enzyme.isType2S));
+  const flippedSites = sitesByEnzyme(flipped, enzymes);
   const candidates: Array<{ digest: DiagnosticDigest; score: number }> = [];
-  for (const [name, sites] of cloneSites) {
+  for (const [name, sites] of cloneSites.representative) {
     if (sites.length < 2 || sites.length > MAX_FRAGMENTS) continue;
     const fragments = fragmentsFrom(sites, clone.length);
-    const other = fragmentsFrom(flippedSites.get(name) ?? [], flipped.length);
+    const other = fragmentsFrom(sitesOf(flippedSites.all, name), flipped.length);
     if (!resolvable(fragments) || !resolvable(other) || !patternDiffers(fragments, other)) continue;
     candidates.push({
       score: (isCommonEnzyme(name) ? 1000 : 0) + (fragments.length === 2 ? 20 : 10) - name.length,
       digest: {
         enzymes: [name],
         fragments,
-        vectorFragments: fragmentsFrom(vectorSites.get(name) ?? [], vector.length),
+        vectorFragments: fragmentsFrom(sitesOf(vectorSites.all, name), vector.length),
         flippedFragments: other,
         purpose: "orientation",
         tells: `Reads which way round the insert went in: the other orientation gives ${list(other)}.`
@@ -192,16 +218,36 @@ function patternKey(fragments: number[]): string {
   return fragments.join("/");
 }
 
-function sitesByEnzyme(sequence: string, enzymes: Enzyme[]): Map<string, CutSite[]> {
+interface SiteMaps {
+  /** Every enzyme that cuts, under its own name in lower case, so a name someone chose always finds its sites. */
+  all: Map<string, CutSite[]>;
+  /**
+   * One entry per fragment pattern, under the name a protocol uses: the candidates for a screening
+   * digest. Which isoschizomer stands for a group depends on the sequence digested, so a name from
+   * one sequence's map may be missing from another's; look an enzyme up in `all`.
+   */
+  representative: Map<string, CutSite[]>;
+}
+
+function sitesByEnzyme(sequence: string, enzymes: Enzyme[]): SiteMaps {
   // Isoschizomers cut in the same places; one entry per pattern, under the name a protocol uses.
+  const all = new Map<string, CutSite[]>();
   const byPattern = new Map<string, { name: string; sites: CutSite[] }>();
   for (const { enzyme, sites } of digestSequence(sequence, true, enzymes)) {
     if (!sites.length) continue;
+    all.set(enzyme.name.toLowerCase(), sites);
     const key = patternKey(sites.map((site) => site.topSnip).sort((first, second) => first - second));
     const chosen = byPattern.get(key);
     if (!chosen || better(enzyme.name, chosen.name)) byPattern.set(key, { name: enzyme.name, sites });
   }
-  return new Map([...byPattern.values()].map(({ name, sites }) => [name, sites]));
+  return {
+    all,
+    representative: new Map([...byPattern.values()].map(({ name, sites }) => [name, sites]))
+  };
+}
+
+function sitesOf(sites: Map<string, CutSite[]>, name: string): CutSite[] {
+  return sites.get(name.toLowerCase()) ?? [];
 }
 
 function better(name: string, against: string): boolean {
@@ -229,6 +275,11 @@ function resolvable(fragments: number[]): boolean {
 /** Whether two bands sit far enough apart on a gel to be told from one another. */
 function apart(first: number, second: number): boolean {
   return Math.abs(first - second) >= Math.max(MIN_GAP, RELATIVE_GAP * Math.max(first, second));
+}
+
+/** Bands this close in size run as one, however fine the gel. */
+function sameBand(first: number, second: number): boolean {
+  return Math.abs(first - second) < Math.max(MIN_SAME_BAND_GAP, RELATIVE_GAP * Math.max(first, second));
 }
 
 function patternDiffers(fragments: number[], against: number[]): boolean {

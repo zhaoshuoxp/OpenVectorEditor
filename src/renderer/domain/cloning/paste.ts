@@ -24,16 +24,41 @@ export interface CleanedSequence {
 
 const AMBIGUITY_CODES = "RYSWKMBDHVN";
 
+/**
+ * Characters a web page puts between letters without showing them: zero-width spaces and joiners,
+ * the word joiner, soft hyphens and the byte-order mark. They are typesetting, not content, so
+ * they go before anything else looks at the text; left in, they would split a word of bases in
+ * two and then be listed among the removed characters, where nobody can see what they are.
+ */
+const INVISIBLE = /[​-‍⁠­﻿]/g;
+
 export function cleanPastedSequence(text: string): CleanedSequence {
-  const trimmed = text.trim();
+  const trimmed = text.replace(INVISIBLE, "").trim();
   if (!trimmed) return { sequence: "", format: "plain", removed: [], warnings: [] };
 
   const source = detectFormat(trimmed);
   const warnings = [...source.warnings];
   const removed = new Set<string>();
 
+  // Text with no format of its own is whatever was selected on the page: a title or a label may
+  // have come along with the bases, and its letters would otherwise be read as bases.
+  let body = source.body;
+  if (source.format === "plain") {
+    const filtered = dropWords(body);
+    body = filtered.body;
+    if (filtered.dropped.length) {
+      const shown = filtered.dropped.slice(0, 4).map((word) => (word.length > 14 ? `${word.slice(0, 13)}…` : word));
+      const rest = filtered.dropped.length - shown.length;
+      const many = filtered.dropped.length > 1;
+      warnings.push(
+        `Left out ${filtered.dropped.length} word${many ? "s" : ""} that ${many ? "do" : "does"} not read as DNA: ` +
+        `${shown.join(", ")}${rest > 0 ? ` and ${rest} more` : ""}.`
+      );
+    }
+  }
+
   let letters = "";
-  for (const character of source.body) {
+  for (const character of body) {
     // Layout: whitespace, the digits of numbered blocks, gaps and GenBank's terminator.
     if (/[\s\d/*.|-]/.test(character)) continue;
     if (/[a-z]/i.test(character)) {
@@ -86,6 +111,31 @@ export function cleanPastedSequence(text: string): CleanedSequence {
   };
 }
 
+/** A word counts as DNA when at least this share of its letters is A, C, G, T, U or N. */
+const SEQUENCE_SHARE = 0.7;
+
+/**
+ * Takes the words that are plainly not sequence out of a block of text: "complete", "(INS)", "bp".
+ * Words and bases are told apart one whitespace-separated piece at a time, which is how numbered
+ * blocks are laid out. It only acts when the pieces that read as DNA clearly outweigh the rest,
+ * so a protein, whose pieces nearly all fail the test, is left whole for the protein check.
+ */
+function dropWords(text: string): { body: string; dropped: string[] } {
+  const pieces = text.split(/\s+/).filter(Boolean).map((piece) => {
+    const letters = piece.match(/[a-z]/gi) ?? [];
+    if (!letters.length) return { piece, words: false, size: 0 };
+    const bases = piece.match(/[acgtun]/gi)?.length ?? 0;
+    return { piece, words: bases / letters.length < SEQUENCE_SHARE, size: letters.length };
+  });
+  const sequenceLetters = pieces.reduce((sum, { words, size }) => sum + (words ? 0 : size), 0);
+  const wordLetters = pieces.reduce((sum, { words, size }) => sum + (words ? size : 0), 0);
+  if (!wordLetters || sequenceLetters < 8 || sequenceLetters <= wordLetters) return { body: text, dropped: [] };
+  return {
+    body: pieces.filter(({ words }) => !words).map(({ piece }) => piece).join("\n"),
+    dropped: pieces.filter(({ words }) => words).map(({ piece }) => piece)
+  };
+}
+
 interface DetectedSource {
   body: string;
   format: PastedFormat;
@@ -109,6 +159,9 @@ function readFasta(lines: string[]): DetectedSource {
     warnings.push(`The text holds ${headers.length} FASTA records; only the first one was used.`);
   }
   const firstHeader = lines.findIndex((line) => line.startsWith(">"));
+  if (lines.slice(0, firstHeader).some((line) => line.trim())) {
+    warnings.push("The text before the first FASTA header was left out.");
+  }
   const nextHeader = lines.findIndex((line, index) => index > firstHeader && line.startsWith(">"));
   const body = lines.slice(firstHeader + 1, nextHeader === -1 ? undefined : nextHeader).join("\n");
   const name = headers[0]!.slice(1).trim().split(/\s+/)[0];
@@ -122,9 +175,23 @@ function readGenbank(lines: string[]): DetectedSource {
   const definition = lines.find((line) => /^\s*DEFINITION\s/.test(line));
   const origin = lines.findIndex((line) => /^\s*ORIGIN/.test(line));
   const warnings: string[] = [];
-  if (origin === -1) warnings.push("No ORIGIN block was found; the text was read as a plain sequence.");
+  const records = lines.filter((line) => /^\s*LOCUS\s/.test(line)).length;
+  if (records > 1) warnings.push(`The text holds ${records} GenBank records; only the first one was used.`);
   const end = lines.findIndex((line, index) => index > origin && line.trim() === "//");
-  const body = origin === -1 ? lines.join("\n") : lines.slice(origin + 1, end === -1 ? undefined : end).join("\n");
+  let body = "";
+  if (origin !== -1) {
+    body = lines.slice(origin + 1, end === -1 ? undefined : end).join("\n");
+  } else {
+    // The header and the feature table are text, not bases, so they are not read as a sequence.
+    // A record pasted without its ORIGIN line still has its numbered lines of bases to take.
+    const sequenceLines = lines.filter(isSequenceLine);
+    if (sequenceLines.length) {
+      body = sequenceLines.join("\n");
+      warnings.push("No ORIGIN line was found; the numbered lines of bases in the record were read instead.");
+    } else {
+      warnings.push("No ORIGIN block was found, so this GenBank record holds no sequence.");
+    }
+  }
   const circular = /\bcircular\b/i.test(locus) ? true : /\blinear\b/i.test(locus) ? false : undefined;
   return {
     body,
@@ -135,18 +202,30 @@ function readGenbank(lines: string[]): DetectedSource {
   };
 }
 
+/**
+ * A line of a sequence block: an optional position and then groups of bases, with nothing else on
+ * it. Without a position a short line is as likely to be a word as bases, so it has to be longer.
+ */
+function isSequenceLine(line: string): boolean {
+  const numbered = /^\s*\d+\s+(\S.*)$/.exec(line);
+  const text = numbered ? numbered[1]! : line.trim();
+  if (!/^[acgturykmswbdhvn]+(?:\s+[acgturykmswbdhvn]+)*$/i.test(text)) return false;
+  return numbered !== null || text.replace(/\s/g, "").length >= 10;
+}
+
 function readEmbl(lines: string[]): DetectedSource {
   const id = lines.find((line) => /^\s*ID\s{3}/.test(line)) ?? "";
   const name = id.replace(/^\s*ID\s{3}/, "").split(";")[0]?.trim();
   const start = lines.findIndex((line) => /^\s*SQ\s{3}/.test(line));
   const end = lines.findIndex((line, index) => index > start && line.trim() === "//");
   const circular = /\bcircular\b/i.test(id) ? true : /\blinear\b/i.test(id) ? false : undefined;
+  const records = lines.filter((line) => /^\s*ID\s{3}/.test(line)).length;
   return {
     body: lines.slice(start + 1, end === -1 ? undefined : end).join("\n"),
     format: "embl",
     ...(name ? { name } : {}),
     ...(circular === undefined ? {} : { circular }),
-    warnings: []
+    warnings: records > 1 ? [`The text holds ${records} EMBL records; only the first one was used.`] : []
   };
 }
 

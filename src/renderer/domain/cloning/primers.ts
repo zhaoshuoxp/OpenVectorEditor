@@ -59,6 +59,30 @@ export interface CloningPrimerOptions {
 
 export const DEFAULT_ANNEALING: AnnealingLimits = { targetTm: 60, minLength: 18, maxLength: 32 };
 
+/**
+ * The longest primer Primer3 designs: asked for more, it stops with "exceeds built-in maximum of
+ * 36". Checked against the bundled primer3_core, which accepts 36 and refuses 37.
+ */
+export const PRIMER3_MAX_SIZE = 36;
+
+/** The shortest template the primer design request accepts (`primerDesignRequestSchema`). */
+export const PRIMER3_MIN_TEMPLATE = 20;
+
+/**
+ * Why Primer3 cannot be asked about this insert and these limits at all, or null when it can.
+ * Asking anyway ends in a validation error or a request that differs from what was set, so the
+ * wizard goes straight to choosing by melting temperature and says why.
+ */
+export function primer3Unavailable(insert: string, limits: AnnealingLimits): string | null {
+  if (insert.length < PRIMER3_MIN_TEMPLATE) {
+    return `The insert is ${insert.length} bases, shorter than the ${PRIMER3_MIN_TEMPLATE} Primer3 needs to design from; the annealing regions were chosen by melting temperature instead.`;
+  }
+  if (limits.minLength > PRIMER3_MAX_SIZE) {
+    return `Primer3 cannot design primers of ${limits.minLength} bases or more (its limit is ${PRIMER3_MAX_SIZE}); the annealing regions were chosen by melting temperature instead.`;
+  }
+  return null;
+}
+
 export function buildCloningPrimers(options: CloningPrimerOptions): CloningPrimerSet {
   const notes: string[] = [];
   const { forwardTail, reverseTail, overlap } = options.method === "gibson"
@@ -170,11 +194,14 @@ export function cloningPrimer3Request(
   sequenceId = "ove_cloning_primers"
 ): PrimerDesignRequest {
   const template = insert.toUpperCase().replace(/[^ACGT]/g, "N");
+  // The wizard lets a region run longer than Primer3 can design; ask it only for what it accepts.
+  const max = Math.min(limits.maxLength, PRIMER3_MAX_SIZE);
+  const min = Math.min(limits.minLength, max);
   return {
     sequence: template,
     sequenceId,
     task: "cloning",
-    size: { min: limits.minLength, opt: Math.round((limits.minLength + limits.maxLength) / 2), max: limits.maxLength },
+    size: { min, opt: Math.round((min + max) / 2), max },
     tm: { min: limits.targetTm - 5, opt: limits.targetTm, max: limits.targetTm + 5 },
     gc: { min: 20, opt: 50, max: 80 },
     productSizeRange: `${template.length}-${template.length}`,

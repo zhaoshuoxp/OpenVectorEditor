@@ -13,7 +13,15 @@ import {
   rotateSequenceDataToPosition
 } from "@teselagen/sequence-utils";
 import type { SequenceAnnotation, SequenceDocument } from "@ove/contracts";
-import { cutBackbone, cutsInInsert, describeInsertCuts, type Backbone, type CutSite } from "./digest";
+import {
+  cutBackbone,
+  cutsInInsert,
+  describeBackboneBalance,
+  describeInsertCuts,
+  reverseComplement,
+  type Backbone,
+  type CutSite
+} from "./digest";
 import { isMcsName } from "./mcs";
 
 export type CloningMethod = "ligation" | "gibson";
@@ -48,6 +56,11 @@ export interface CloneResult {
   downstreamJunction: string;
   /** Set when the insert could have gone in either way round, so the clone is one of two. */
   orientationUnknown: boolean;
+  /**
+   * The other of the two clones: the sequence the same pieces make when the insert is ligated in
+   * the opposite way round. Only when the orientation is in doubt.
+   */
+  oppositeOrientation?: string;
   warnings: string[];
 }
 
@@ -70,23 +83,36 @@ export function buildClone(request: CloneRequest): CloneResult {
     upstream: request.upstream,
     downstream: request.downstream
   });
+  const balance = describeBackboneBalance(backbone);
+  if (balance) warnings.push(balance);
   const singleCut = request.upstream.topSnip === request.downstream.topSnip;
-  const sameEnds = request.upstream.overhang === request.downstream.overhang;
+  // The two ends of the digest can join each other, so the insert can go in either way round,
+  // when their overhangs pair: of one kind (a 5' and a 3' overhang with the same bases, as HindIII
+  // and SacI leave, cannot anneal) and complementary to each other. For a palindromic overhang
+  // that is the same bases, which is why BamHI and BglII fit; an overhang that is not its own
+  // reverse complement (BglI, SfiI, or AccI at most of its sites) pairs only with its complement.
+  const compatibleEnds = endsPair(request.upstream, request.downstream);
   // Gibson joins by the overlaps, which fix the direction however the vector was opened.
-  const orientationUnknown = request.method === "ligation" && (singleCut || sameEnds);
+  const orientationUnknown = request.method === "ligation" && compatibleEnds;
   if (singleCut) {
     warnings.push(
       request.method === "ligation"
-        ? "A single cut leaves the insert free to go in either way round, and lets the vector close on itself. " +
-          "Treat the clone as one of the two orientations and screen the colonies."
+        ? (compatibleEnds
+          ? "A single cut leaves the insert free to go in either way round, and lets the vector close on itself. " +
+            "Treat the clone as one of the two orientations and screen the colonies."
+          : "The overhang of this single cut is not its own complement, so the insert goes in only one way round: " +
+            "the one shown. The vector can still close on itself again and give back the parent plasmid, so " +
+            "screen the colonies for the insert.")
         : "A single cut lets the vector close on itself; the overlaps still fix which way round the insert goes."
     );
   }
-  if (request.method === "ligation" && sameEnds && !singleCut) {
+  if (request.method === "ligation" && compatibleEnds && !singleCut) {
     warnings.push(
       request.upstream.overhangType === "blunt"
         ? "Both ends are blunt, so the insert can go in either way round."
-        : "Both ends leave the same overhang, so the insert can go in either way round."
+        : request.upstream.overhang === request.downstream.overhang
+          ? "Both ends leave the same overhang, so the insert can go in either way round."
+          : "The two ends leave overhangs that pair with each other, so the insert can go in either way round."
     );
   }
   warnings.push(...describeInsertCuts(
@@ -100,9 +126,11 @@ export function buildClone(request: CloneRequest): CloneResult {
   const insertStart = backbone.sequence.length + prefix.length;
   const insertEnd = insertStart + request.insert.length - 1;
 
+  // The wizard treats a vector with no stated topology as circular, so say so to the library too:
+  // it reads a missing flag as linear and would cut an annotation that spans a cut in two.
   const rotated = rotateSequenceDataToPosition(
     withoutDisruptedMcs(
-      { ...request.vector, sequence: vectorSequence },
+      { ...request.vector, sequence: vectorSequence, circular: true },
       request.upstream.topSnip,
       request.downstream.topSnip,
       warnings
@@ -129,6 +157,9 @@ export function buildClone(request: CloneRequest): CloneResult {
   };
   delete document.id;
 
+  const opposite = orientationUnknown
+    ? oppositeOrientation(backbone, vectorSequence, request, sequence.length)
+    : undefined;
   return {
     document,
     backbone,
@@ -137,8 +168,43 @@ export function buildClone(request: CloneRequest): CloneResult {
     upstreamJunction: junctionAround(sequence, insertStart),
     downstreamJunction: junctionAround(sequence, insertEnd + 1),
     orientationUnknown,
+    ...(opposite ? { oppositeOrientation: opposite } : {}),
     warnings
   };
+}
+
+/**
+ * Whether the upstream end of the digest can join the downstream end, which is what lets the
+ * insert (and a vector cut at one place) go in with either end first. Blunt ends always can.
+ */
+export function endsPair(upstream: CutSite, downstream: CutSite): boolean {
+  return upstream.overhangType === downstream.overhangType
+    && upstream.overhang === reverseComplement(downstream.overhang);
+}
+
+/**
+ * The clone with the insert ligated the other way round. The digested piece is a duplex, and
+ * turning it round puts its bottom strand on top, so the bases that follow the backbone are the
+ * reverse complement of the span the bottom strand covers: from its own snip in the upstream
+ * site, across the insert, to its snip in the downstream site. That is not the same text as the
+ * top strand of the piece unless both ends are cut by one palindromic enzyme: with two enzymes
+ * that leave the same overhang (BamHI and BglII, XbaI and SpeI) or two blunt ones, each junction
+ * becomes a hybrid that neither enzyme cuts.
+ */
+function oppositeOrientation(
+  backbone: Backbone,
+  vectorSequence: string,
+  request: CloneRequest,
+  cloneLength: number
+): string | undefined {
+  const { upstream, downstream } = request;
+  const span = (from: number, to: number): string => (from > to ? "" : vectorSequence.slice(from, to + 1));
+  const bottom = span(upstream.bottomSnip, upstream.end)
+    + request.insert.toUpperCase()
+    + span(downstream.start, downstream.bottomSnip - 1);
+  const flipped = backbone.sequence + reverseComplement(bottom);
+  // Ends that could not join each other would not give a clone of the same size.
+  return flipped.length === cloneLength ? flipped : undefined;
 }
 
 /**
