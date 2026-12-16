@@ -19,6 +19,24 @@
 - The clone no longer carries the polylinker annotation it was cloned into: the insert now sits where it was, so the annotation would label the insert as a cloning site. A polylinker the digest never touched is kept.
 - The Clone step suggests enzymes for checking the finished plasmid: the cloning pair that cuts the insert back out, single enzymes whose bands tell the clone from the vector it was built from, and, when the insert could have gone in either way round, one that reads its direction. Fragment sizes are given for the clone and for the parent vector, bands too small or too close together to read off a gel are left out, and the enzymes a protocol would name are preferred over their isoschizomers.
 - Notifications clear themselves sooner: 3 seconds for a confirmation, 4 for a notice, 6 for a warning and 10 for an error. Warnings and errors used to stay on screen for a full minute.
+- Fixed: a change that was saved and then undone counted as saved, so the window closed without asking and the file kept the undone edit. Undo now always counts as an unsaved change, including after restoring a version.
+- Fixed: on Linux, opening a sequence from the file manager failed with "Unable to Open Sequence". Files are handed over as `file://` addresses there, which the app read as a path.
+- The File menu has Close Window, in the editor's own menu and in the native menu on Windows and Linux. It asks about unsaved changes like the window's close button.
+- Auto Annotate and restoring a version can be undone, and Undo no longer skips the edit before them. Auto Annotate's Add refuses to write over an edit made while the panel was open instead of silently undoing it, and the three Auto Annotate tools no longer share one panel's state.
+- Saving no longer turns off cut sites on sequences over 20 kb, or ORF translations on any sequence.
+- Closing the Alignment panel cancels the alignment it was running. A result that arrived afterwards used to add its tab and close whichever tool was open by then.
+- The Clone Wizard says so instead of handing over its result when the open sequence changed while the panel was in use.
+- Save As refuses a file that another window has open, instead of leaving both windows overwriting each other's saves. On macOS and Windows a name that differs only in capitals is recognised as the same file. A file saved into a folder reached through a symbolic link is recognised as the same file when it is opened again.
+- Saving keeps the file's permissions, so a group-writable file in a shared folder stays writable for everyone after someone saves it.
+- Version checkpoints are stored one file per revision. Saving a large sequence no longer freezes every window while the whole history is rewritten, and the history list no longer sends every stored sequence to show names and sizes. Histories from earlier releases are converted on first use.
+- Primer Design works for Windows users whose account name is not spelled in plain ASCII letters; it failed with "Unable to open file" for every design. MUSCLE and Clustal Omega had the same trouble with temporary folders.
+- An update that finished downloading is offered in windows opened afterwards, and after a window is reloaded.
+- Opening a file while the app is still starting no longer leaves an extra empty window behind it, and a second launch restores a minimized window instead of leaving it minimized.
+- Changing the theme and the axis font scale at the same time keeps both.
+- Primer Design: a cleared length, Tm or GC box asks for a value instead of becoming 0; "Number to return" is checked before the design runs; a product size range is only required for a pair; and a clipboard that refuses the copy says so.
+- Choosing Save in the unsaved-changes prompt explains itself when the window has stopped responding, instead of leaving the window open and closing it at some later save.
+- The same sequence added twice to an alignment gets a track of its own rather than sharing the first one's.
+- Packaged builds give the bundled Primer3 and aligners the permissions they need: installed from a .deb, they could not be run by anyone but root.
 
 ## 2.3.1
 

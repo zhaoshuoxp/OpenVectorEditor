@@ -13,6 +13,9 @@ import { describeError } from "../errors";
 interface PrimerDesignPanelProps {
   document: SequenceDocument;
   selection: SequenceSelection | null;
+  /** The editor's document and selection now, for the buttons that load from the vector. */
+  getDocument?(): SequenceDocument;
+  getSelection?(): SequenceSelection | null;
   close(): void;
   design(request: PrimerDesignRequest): Promise<PrimerDesignResult>;
   cancel(): Promise<void>;
@@ -31,7 +34,11 @@ interface PrimerFormState {
   vectorEnd: number | "";
 }
 
-export function PrimerDesignPanel({ document, selection, close, design, cancel }: PrimerDesignPanelProps) {
+export function PrimerDesignPanel({ document: openedDocument, selection: openedSelection, getDocument, getSelection, close, design, cancel }: PrimerDesignPanelProps) {
+  const document = openedDocument;
+  const selection = openedSelection;
+  const currentDocument = (): SequenceDocument => getDocument?.() ?? openedDocument;
+  const currentSelection = (): SequenceSelection | null => getSelection ? getSelection() : openedSelection;
   const initialSelection = useMemo(() => selectedSequence(document, selection), [document, selection]);
   const displaySelection = selection ? selectionToDisplayRange(selection) : null;
   const [form, setForm] = useState<PrimerFormState>({
@@ -61,7 +68,8 @@ export function PrimerDesignPanel({ document, selection, close, design, cancel }
   };
 
   const useSelection = (): void => {
-    const sequence = selectedSequence(document, selection);
+    const selection = currentSelection();
+    const sequence = selectedSequence(currentDocument(), selection);
     if (!selection || !sequence) {
       setStatusMessage("No active sequence selection found. Paste a sequence or load one from vector coordinates.", true);
       return;
@@ -77,7 +85,7 @@ export function PrimerDesignPanel({ document, selection, close, design, cancel }
   };
 
   const useFullVector = (): void => {
-    const sequence = normalizeDnaSequence(document.sequence);
+    const sequence = normalizeDnaSequence(currentDocument().sequence);
     setForm((current) => ({
       ...current,
       template: sequence,
@@ -92,6 +100,7 @@ export function PrimerDesignPanel({ document, selection, close, design, cancel }
       setStatusMessage("Vector start and end are required.", true);
       return;
     }
+    const document = currentDocument();
     const sequence = getRangeSequence(
       document.sequence,
       form.vectorStart - 1,
@@ -111,7 +120,7 @@ export function PrimerDesignPanel({ document, selection, close, design, cancel }
       sequence: normalizeDnaSequence(form.template),
       sequenceId: form.sequenceId.trim() || "ove_primer_design",
       task: form.task,
-      productSizeRange: form.productSizeRange.trim() || "100-300",
+      productSizeRange: productSizeRangeFor(form.task, form.productSizeRange),
       numReturn: form.numReturn,
       size: form.size,
       tm: form.tm,
@@ -142,8 +151,12 @@ export function PrimerDesignPanel({ document, selection, close, design, cancel }
   };
 
   const copy = async (sequence: string): Promise<void> => {
-    await navigator.clipboard.writeText(sequence);
-    setStatusMessage("Primer sequence copied.");
+    try {
+      await navigator.clipboard.writeText(sequence);
+      setStatusMessage("Primer sequence copied.");
+    } catch (error) {
+      setStatusMessage(describeError(error, "The primer could not be copied to the clipboard."), true);
+    }
   };
 
   return (
@@ -202,7 +215,7 @@ export function PrimerDesignPanel({ document, selection, close, design, cancel }
               </label>
             ))}
           </div>
-          <NumberField label="Number To Return" value={form.numReturn} min={1} max={50} onChange={(numReturn) => setForm({ ...form, numReturn: numReturn || 1 })} />
+          <NumberField label="Number To Return" value={Number.isNaN(form.numReturn) ? "" : form.numReturn} min={1} max={50} onChange={(numReturn) => setForm({ ...form, numReturn: numReturn === "" ? Number.NaN : numReturn })} />
           <label className="primerDesignField">
             <span>Product Size Range</span>
             <input value={form.productSizeRange} onChange={(event) => setForm({ ...form, productSizeRange: event.target.value })} />
@@ -292,8 +305,12 @@ function RangeFields({ label, value, step, onChange }: {
           key={key}
           type="number"
           step={step}
-          value={value[key]}
-          onChange={(event) => onChange({ ...value, [key]: Number(event.target.value) })}
+          // A cleared box stays empty (NaN) instead of turning into 0, so validation can ask for it.
+          value={Number.isNaN(value[key]) ? "" : value[key]}
+          onChange={(event) => onChange({
+            ...value,
+            [key]: event.target.value === "" ? Number.NaN : Number(event.target.value)
+          })}
         />
       ))}
     </div>
@@ -325,6 +342,9 @@ function formatNumber(value: string | undefined): string {
 function validate(request: PrimerDesignRequest): string {
   if (!request.sequence) return "Please provide a template sequence, use the current selection, or load a vector coordinate range.";
   if (request.sequence.length < 20) return "Template sequence is too short for Primer3.";
+  if (!Number.isInteger(request.numReturn) || request.numReturn < 1 || request.numReturn > 50) {
+    return "Number to return must be a whole number from 1 to 50.";
+  }
   const ranges: Array<[string, NumericRangePreference]> = [
     ["Primer length", request.size],
     ["Tm", request.tm],
@@ -334,8 +354,19 @@ function validate(request: PrimerDesignRequest): string {
     if (![value.min, value.opt, value.max].every(Number.isFinite)) return `${label} min, opt, and max values are required.`;
     if (value.min > value.opt || value.opt > value.max) return `${label} values must be ordered as min <= opt <= max.`;
   }
-  if (request.task === "both" && !/^\d+\s*-\s*\d+(\s+\d+\s*-\s*\d+)*$/.test(request.productSizeRange)) {
+  if (request.task === "both" && !PRODUCT_SIZE_RANGE.test(request.productSizeRange)) {
     return "Product size range must look like 100-300, or multiple ranges separated by spaces.";
   }
   return "";
+}
+
+const PRODUCT_SIZE_RANGE = /^\d+\s*-\s*\d+(\s+\d+\s*-\s*\d+)*$/;
+
+/**
+ * Only a pair has a product. For a single primer the box is ignored, so a typo left in it
+ * must not fail the request (the main process checks the field for every task).
+ */
+function productSizeRangeFor(task: PrimerDesignRequest["task"], value: string): string {
+  const trimmed = value.trim() || "100-300";
+  return task === "both" || PRODUCT_SIZE_RANGE.test(trimmed) ? trimmed : "100-300";
 }

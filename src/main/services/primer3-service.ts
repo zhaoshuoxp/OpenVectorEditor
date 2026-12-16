@@ -17,7 +17,11 @@ export class Primer3Service {
 
   public async design(request: PrimerDesignRequest): Promise<PrimerDesignResult> {
     const primer3Input = this.buildInput(request);
-    const { stdout, stderr, binaryPath } = await this.run(primer3Input);
+    const configPath = this.getConfigPath();
+    const { stdout, stderr, binaryPath } = await this.run(
+      primer3Input,
+      configPath ? path.dirname(path.resolve(configPath)) : undefined
+    );
     return {
       ...parsePrimer3Output(stdout),
       binaryPath,
@@ -70,7 +74,10 @@ export class Primer3Service {
         "PRIMER_MAX_SELF_END_TH=70"
       );
     }
-    if (configPath) lines.push(`PRIMER_THERMODYNAMIC_PARAMETERS_PATH=${configPath}`);
+    // Relative to the folder primer3_core runs in (see design). primer3 opens this path with the
+    // C runtime's narrow fopen, which on Windows reads it in the ANSI code page, so an absolute
+    // path through a user folder with non-ASCII letters ("C:\Users\José\…") could not be opened.
+    if (configPath) lines.push(`PRIMER_THERMODYNAMIC_PARAMETERS_PATH=${path.basename(path.resolve(configPath))}${path.sep}`);
     if (!cloning && pickLeft && pickRight) lines.push(`PRIMER_PRODUCT_SIZE_RANGE=${request.productSizeRange}`);
     if (request.target) lines.push(`SEQUENCE_TARGET=${request.target.start},${request.target.length}`);
     if (request.includedRegion) {
@@ -113,7 +120,7 @@ export class Primer3Service {
     ].find((candidate): candidate is string => Boolean(candidate && fs.existsSync(candidate)));
   }
 
-  private run(input: string): Promise<{ stdout: string; stderr: string; binaryPath: string }> {
+  private run(input: string, cwd: string | undefined): Promise<{ stdout: string; stderr: string; binaryPath: string }> {
     const candidates = this.getBinaryCandidates();
     return new Promise((resolve, reject) => {
       const tryCandidate = (candidateIndex: number): void => {
@@ -123,7 +130,7 @@ export class Primer3Service {
           return;
         }
 
-        const child = spawn(candidate, [], { stdio: ["pipe", "pipe", "pipe"] });
+        const child = spawn(candidate, [], { stdio: ["pipe", "pipe", "pipe"], ...(cwd ? { cwd } : {}) });
         this.activeProcesses.add(child);
         let stdout = "";
         let stderr = "";
@@ -165,7 +172,9 @@ export class Primer3Service {
         child.on("error", (error: NodeJS.ErrnoException) => {
           clearTimeout(timeout);
           this.activeProcesses.delete(child);
-          if (!spawned && (error.code === "ENOENT" || error.code === "ENOTDIR")) {
+          // EACCES: a copy that is not executable for this user (a package installed with
+          // root-only permissions, for example) should not hide a working one further down.
+          if (!spawned && (error.code === "ENOENT" || error.code === "ENOTDIR" || error.code === "EACCES")) {
             settled = true;
             tryCandidate(candidateIndex + 1);
             return;

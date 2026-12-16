@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -72,8 +73,210 @@ describe("desktop persistence", () => {
     }
     await history.record(secondFile, { name: "other", sequence: "TTTT" });
     expect(await history.list(firstFile)).toHaveLength(50);
-    expect((await history.list(firstFile))[0]?.document.name).toBe("v54");
+    expect((await history.list(firstFile))[0]?.name).toBe("v54");
     expect(await history.list(secondFile)).toHaveLength(1);
+  });
+
+  describe("history storage", () => {
+    const keyOf = (filePath: string): string => createHash("sha256").update(filePath).digest("hex");
+    const revisionFiles = async (folder: string): Promise<string[]> =>
+      (await fs.readdir(folder)).filter((name) => name.endsWith(".json") && name !== "index.json").sort();
+
+    it("keeps each file's history in a folder of its own, one file per revision beside an index", async () => {
+      const directory = await temporaryDirectory();
+      const root = path.join(directory, "history");
+      const history = new HistoryService(root);
+      const firstFile = path.join(directory, "a.gb");
+      const secondFile = path.join(directory, "b.gb");
+      await history.record(firstFile, { name: "a1", sequence: "ACGT" });
+      await history.record(firstFile, { name: "a2", sequence: "ACGTA" });
+      await history.record(secondFile, { name: "b1", sequence: "TTTT" });
+
+      expect((await fs.readdir(root)).sort()).toEqual([keyOf(firstFile), keyOf(secondFile)].sort());
+      const firstFolder = path.join(root, keyOf(firstFile));
+      const listed = await history.list(firstFile);
+      expect((await fs.readdir(firstFolder)).sort()).toEqual(["index.json", ...listed.map(({ id }) => `${id}.json`)].sort());
+      expect(await revisionFiles(path.join(root, keyOf(secondFile)))).toHaveLength(1);
+
+      // A revision file holds the document and nothing else.
+      const [newest] = listed;
+      expect(JSON.parse(await fs.readFile(path.join(firstFolder, `${newest!.id}.json`), "utf8")))
+        .toEqual({ name: "a2", sequence: "ACGTA" });
+    });
+
+    it("lists summaries with the name, length and kind, never the stored sequence", async () => {
+      const directory = await temporaryDirectory();
+      const history = new HistoryService(path.join(directory, "history"));
+      const filePath = path.join(directory, "a.gb");
+      await history.record(filePath, { name: "dna", sequence: "ACGTACGT" });
+      await history.record(filePath, { name: "", sequence: "MKV", proteinSequence: "MKVLA", isProtein: true });
+      const [protein, dna] = await history.list(filePath);
+
+      expect(protein).toEqual({
+        id: expect.any(String),
+        savedAt: expect.any(String),
+        filePath,
+        name: "",
+        length: 5,
+        isProtein: true
+      });
+      expect(dna).toMatchObject({ name: "dna", length: 8, isProtein: false, filePath });
+      for (const summary of [protein, dna]) {
+        expect(summary).not.toHaveProperty("document");
+        expect(summary).not.toHaveProperty("sequence");
+        expect(summary).not.toHaveProperty("bytes");
+      }
+      expect(Number.isNaN(Date.parse(dna!.savedAt))).toBe(false);
+    });
+
+    it("loads the whole document of one revision on request", async () => {
+      const directory = await temporaryDirectory();
+      const history = new HistoryService(path.join(directory, "history"));
+      const filePath = path.join(directory, "a.gb");
+      const stored = {
+        name: "kept",
+        sequence: "AACCGGTT",
+        circular: true,
+        features: [{ id: "f1", start: 1, end: 4, name: "orf" }]
+      };
+      await history.record(filePath, stored);
+      await history.record(filePath, { name: "newer", sequence: "A" });
+      const older = (await history.list(filePath))[1]!;
+
+      expect(await history.get(filePath, older.id)).toEqual({
+        id: older.id,
+        savedAt: older.savedAt,
+        filePath,
+        document: stored
+      });
+    });
+
+    it("answers null for an unknown revision, another file's revision and a hostile id", async () => {
+      const directory = await temporaryDirectory();
+      const history = new HistoryService(path.join(directory, "history"));
+      const firstFile = path.join(directory, "a.gb");
+      const secondFile = path.join(directory, "b.gb");
+      await history.record(firstFile, { name: "a", sequence: "ACGT" });
+      await history.record(secondFile, { name: "b", sequence: "TTTT" });
+      const [first] = await history.list(firstFile);
+
+      expect(await history.get(firstFile, "00000000-0000-0000-0000-000000000000")).toBeNull();
+      expect(await history.get(secondFile, first!.id)).toBeNull();
+      for (const hostile of ["../index", "..\\..\\x", "/etc/passwd", "a/b", "", "index.json"]) {
+        expect(await history.get(firstFile, hostile), hostile).toBeNull();
+      }
+      expect(await history.get(path.join(directory, "never-saved.gb"), first!.id)).toBeNull();
+      expect(await history.list(path.join(directory, "never-saved.gb"))).toEqual([]);
+    });
+
+    it("deletes the revision files it drops, not only their index entries", async () => {
+      const directory = await temporaryDirectory();
+      const root = path.join(directory, "history");
+      const history = new HistoryService(root);
+      const filePath = path.join(directory, "a.gb");
+      await history.record(filePath, { name: "oldest", sequence: "ACGT" });
+      const [oldest] = await history.list(filePath);
+      for (let index = 0; index < 50; index += 1) {
+        await history.record(filePath, { name: `v${index}`, sequence: "ACGT" });
+      }
+
+      const folder = path.join(root, keyOf(filePath));
+      const files = await revisionFiles(folder);
+      expect(files).toHaveLength(50);
+      expect(files).not.toContain(`${oldest!.id}.json`);
+      expect(await history.get(filePath, oldest!.id)).toBeNull();
+      expect((await fs.readdir(folder)).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+    });
+
+    it("loses no checkpoint when saves for one file overlap", async () => {
+      const directory = await temporaryDirectory();
+      const history = new HistoryService(path.join(directory, "history"));
+      const filePath = path.join(directory, "a.gb");
+      await Promise.all(Array.from({ length: 12 }, (_, index) =>
+        history.record(filePath, { name: `v${index}`, sequence: "ACGT" })
+      ));
+      const names = (await history.list(filePath)).map(({ name }) => name);
+      expect(names).toHaveLength(12);
+      expect(new Set(names).size).toBe(12);
+      // Saves are applied in the order they were made.
+      expect(names).toEqual(Array.from({ length: 12 }, (_, index) => `v${11 - index}`));
+    });
+
+    it("reads back what an earlier instance stored", async () => {
+      const directory = await temporaryDirectory();
+      const root = path.join(directory, "history");
+      const filePath = path.join(directory, "a.gb");
+      await new HistoryService(root).record(filePath, { name: "before restart", sequence: "ACGT" });
+      const [summary] = await new HistoryService(root).list(filePath);
+      expect(summary?.name).toBe("before restart");
+      expect((await new HistoryService(root).get(filePath, summary!.id))?.document.sequence).toBe("ACGT");
+    });
+
+    it("answers null for a revision whose file has gone missing, and keeps listing the rest", async () => {
+      const directory = await temporaryDirectory();
+      const root = path.join(directory, "history");
+      const history = new HistoryService(root);
+      const filePath = path.join(directory, "a.gb");
+      await history.record(filePath, { name: "one", sequence: "ACGT" });
+      await history.record(filePath, { name: "two", sequence: "ACGT" });
+      const [two, one] = await history.list(filePath);
+      await fs.rm(path.join(root, keyOf(filePath), `${one!.id}.json`));
+
+      expect(await history.get(filePath, one!.id)).toBeNull();
+      expect((await history.get(filePath, two!.id))?.document.name).toBe("two");
+      expect(await history.list(filePath)).toHaveLength(2);
+    });
+
+    it("moves a history from the single-file format of earlier releases", async () => {
+      const directory = await temporaryDirectory();
+      const root = path.join(directory, "history");
+      const filePath = path.join(directory, "a.gb");
+      await fs.mkdir(root, { recursive: true });
+      const legacyPath = path.join(root, `${keyOf(filePath)}.json`);
+      const revisions = [
+        { id: "legacy-2", savedAt: "2024-05-02T10:00:00.000Z", filePath, document: { name: "second", sequence: "ACGTACGT" } },
+        { id: "legacy-1", savedAt: "2024-05-01T10:00:00.000Z", filePath, document: { name: "first", sequence: "ACGT" } },
+        { id: "../escape", savedAt: "2024-04-30T10:00:00.000Z", filePath, document: { name: "hostile", sequence: "A" } },
+        { savedAt: "2024-04-29T10:00:00.000Z", filePath, document: { name: "no id", sequence: "A" } }
+      ];
+      await fs.writeFile(legacyPath, JSON.stringify(revisions, null, 2));
+      const history = new HistoryService(root);
+
+      expect(await history.list(filePath)).toEqual([
+        { id: "legacy-2", savedAt: "2024-05-02T10:00:00.000Z", filePath, name: "second", length: 8, isProtein: false },
+        { id: "legacy-1", savedAt: "2024-05-01T10:00:00.000Z", filePath, name: "first", length: 4, isProtein: false }
+      ]);
+      expect((await history.get(filePath, "legacy-1"))?.document).toEqual({ name: "first", sequence: "ACGT" });
+      // The old file is gone, the new layout is in place, and a second read finds the same.
+      await expect(fs.access(legacyPath)).rejects.toThrow();
+      expect(await revisionFiles(path.join(root, keyOf(filePath)))).toEqual(["legacy-1.json", "legacy-2.json"]);
+      expect(await new HistoryService(root).list(filePath)).toHaveLength(2);
+      // Nothing was written outside the file's own folder.
+      expect(await fs.readdir(directory)).not.toContain("escape.json");
+      expect((await fs.readdir(root)).sort()).toEqual([keyOf(filePath)]);
+    });
+
+    it("carries on after a new save when the old format held more than the limit", async () => {
+      const directory = await temporaryDirectory();
+      const root = path.join(directory, "history");
+      const filePath = path.join(directory, "a.gb");
+      await fs.mkdir(root, { recursive: true });
+      const revisions = Array.from({ length: 60 }, (_, index) => ({
+        id: `legacy-${index}`,
+        savedAt: new Date(Date.UTC(2024, 0, 1, 0, 60 - index)).toISOString(),
+        filePath,
+        document: { name: `old${index}`, sequence: "ACGT" }
+      }));
+      await fs.writeFile(path.join(root, `${keyOf(filePath)}.json`), JSON.stringify(revisions));
+      const history = new HistoryService(root);
+      await history.record(filePath, { name: "new", sequence: "ACGT" });
+
+      const names = (await history.list(filePath)).map(({ name }) => name);
+      expect(names).toHaveLength(50);
+      expect(names[0]).toBe("new");
+      expect(names[1]).toBe("old0");
+      expect(await revisionFiles(path.join(root, keyOf(filePath)))).toHaveLength(50);
+    });
   });
 
   it("persists theme and axis font scale", async () => {
@@ -81,6 +284,18 @@ describe("desktop persistence", () => {
     const preferences = new PreferencesService(directory);
     expect(await preferences.get()).toEqual({ theme: "system", axisFontScalePercent: 100 });
     await preferences.update({ theme: "dark", axisFontScalePercent: 150 });
+    expect(await new PreferencesService(directory).get()).toEqual({ theme: "dark", axisFontScalePercent: 150 });
+  });
+
+  it("keeps both changes when two preferences are set at the same time", async () => {
+    const directory = await temporaryDirectory();
+    const preferences = new PreferencesService(directory);
+    // The theme comes from the native menu while the renderer sets the axis scale: each used
+    // to merge into the same stored file, so whichever wrote last dropped the other's change.
+    await Promise.all([
+      preferences.update({ theme: "dark" }),
+      preferences.update({ axisFontScalePercent: 150 })
+    ]);
     expect(await new PreferencesService(directory).get()).toEqual({ theme: "dark", axisFontScalePercent: 150 });
   });
 

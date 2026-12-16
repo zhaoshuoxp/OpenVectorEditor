@@ -201,6 +201,17 @@ export interface DocumentRevision {
   document: SequenceDocument;
 }
 
+/** A checkpoint as the history list shows it; the document itself is fetched on restore. */
+export interface RevisionSummary {
+  id: string;
+  savedAt: string;
+  filePath: string;
+  name: string;
+  /** Residues: bases, or amino acids when isProtein is true. */
+  length: number;
+  isProtein: boolean;
+}
+
 export const THEME_MODES = ["system", "light", "dark"] as const;
 export type ThemeMode = (typeof THEME_MODES)[number];
 
@@ -232,11 +243,15 @@ export interface DesktopApi {
   cancelAlignment(): Promise<void>;
   chooseAlignmentFiles(): Promise<AlignmentFile[]>;
   listAlignmentMethods(): Promise<AlignmentMethodInfo[]>;
-  listRevisions(): Promise<DocumentRevision[]>;
+  listRevisions(): Promise<RevisionSummary[]>;
   getRevision(id: string): Promise<DocumentRevision | null>;
   getPreferences(): Promise<AppPreferences>;
   setPreferences(preferences: Partial<AppPreferences>): Promise<AppPreferences>;
   restartForUpdate(): Promise<void>;
+  /** The last update status worth showing ("downloaded"), for windows opened after it was sent. */
+  getUpdateStatus(): Promise<UpdateStatus | null>;
+  /** Closes this window, asking about unsaved changes first. */
+  closeWindow(): Promise<void>;
   /** Tells the main process whether this window holds changes that are not on disk. */
   setDocumentEdited(edited: boolean): Promise<void>;
   /** The editor now shows another sequence (Import): Save must not overwrite the opened file. */

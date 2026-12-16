@@ -24,12 +24,25 @@ export class PreferencesService {
     }
   }
 
-  public async update(patch: Partial<AppPreferences>): Promise<AppPreferences> {
+  /** Updates run one after another: two at once would each merge into the same old file. */
+  private updates: Promise<unknown> = Promise.resolve();
+
+  public update(patch: Partial<AppPreferences>): Promise<AppPreferences> {
+    const next = this.updates.catch(() => undefined).then(() => this.write(patch));
+    this.updates = next;
+    return next;
+  }
+
+  private async write(patch: Partial<AppPreferences>): Promise<AppPreferences> {
     const preferences = { ...(await this.get()), ...patch };
     await fs.mkdir(path.dirname(this.preferencesPath), { recursive: true });
     const temporaryPath = `${this.preferencesPath}.${randomUUID()}.tmp`;
-    await fs.writeFile(temporaryPath, JSON.stringify(preferences, null, 2), "utf8");
-    await fs.rename(temporaryPath, this.preferencesPath);
+    try {
+      await fs.writeFile(temporaryPath, JSON.stringify(preferences, null, 2), "utf8");
+      await fs.rename(temporaryPath, this.preferencesPath);
+    } finally {
+      await fs.rm(temporaryPath, { force: true }).catch(() => undefined);
+    }
     return preferences;
   }
 }

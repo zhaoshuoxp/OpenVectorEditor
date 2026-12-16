@@ -36,6 +36,8 @@ import { PanelHeader } from "./PrimerDesignPanel";
 
 export interface CloneWizardPanelProps {
   document: SequenceDocument;
+  /** The editor's document now, checked before the result is handed over. */
+  getDocument?(): SequenceDocument;
   close(): void;
   designPrimers(request: PrimerDesignRequest): Promise<PrimerDesignResult>;
   openClone(document: SequenceDocument, notices: string[]): Promise<void>;
@@ -91,7 +93,7 @@ export function describeDigest(digest: EnzymeDigest[]): string {
   return `${cutters} of the ${listEnzymes().length} enzymes cut this sequence; ${unique} of them cut it exactly once.`;
 }
 
-export function CloneWizardPanel({ document, close, designPrimers, openClone }: CloneWizardPanelProps) {
+export function CloneWizardPanel({ document, getDocument, close, designPrimers, openClone }: CloneWizardPanelProps) {
   const vectorSequence = (document.sequence ?? "").toUpperCase();
   const circular = document.circular !== false;
   const isProtein = document.isProtein === true;
@@ -340,6 +342,14 @@ export function CloneWizardPanel({ document, close, designPrimers, openClone }: 
   const createClone = async (): Promise<void> => {
     if (!clone) {
       say(preview && "error" in preview ? preview.error : "Choose the cut sites and paste an insert first.", true);
+      return;
+    }
+    // The editor stays usable while this panel is open. Everything here was worked out from
+    // the sequence as it was when the panel opened, so a sequence that has changed since
+    // would give a result built from bases the window no longer holds.
+    const current = getDocument?.();
+    if (current && ((current.sequence ?? "").toUpperCase() !== vectorSequence || (current.circular !== false) !== circular)) {
+      say("The open sequence changed while this panel was open. Close the panel and open it again.", true);
       return;
     }
     setBusy(true);

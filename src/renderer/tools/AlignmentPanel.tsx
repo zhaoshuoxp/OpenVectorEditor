@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type {
   AlignmentFile,
   AlignmentMethod,
@@ -15,6 +15,8 @@ import { PanelHeader } from "./PrimerDesignPanel";
 
 interface AlignmentPanelProps {
   document: SequenceDocument;
+  /** The editor's document now; the reference is taken from it when the alignment starts. */
+  getDocument?(): SequenceDocument;
   close(): void;
   chooseFiles(): Promise<AlignmentFile[]>;
   listMethods(): Promise<AlignmentMethodInfo[]>;
@@ -46,7 +48,7 @@ const MAFFT_STRATEGY_LABELS: Record<MafftStrategy, string> = {
   einsi: "E-INS-i (long unalignable gaps)"
 };
 
-export function AlignmentPanel({ document, close, chooseFiles, listMethods, align, cancel, apply }: AlignmentPanelProps) {
+export function AlignmentPanel({ document, getDocument, close, chooseFiles, listMethods, align, cancel, apply }: AlignmentPanelProps) {
   const [sequences, setSequences] = useState<AlignmentSequence[]>([
     documentToAlignmentSequence(document, "Current Sequence")
   ]);
@@ -72,6 +74,19 @@ export function AlignmentPanel({ document, close, chooseFiles, listMethods, alig
     };
   }, [listMethods]);
   const [busy, setBusy] = useState(false);
+  // Closing the panel abandons a running alignment: it is cancelled, and a result that still
+  // arrives is dropped instead of adding a tab and closing whatever panel is open by then.
+  const mountedRef = useRef(true);
+  const busyRef = useRef(false);
+  const cancelRef = useRef(cancel);
+  cancelRef.current = cancel;
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (busyRef.current) void cancelRef.current().catch(() => undefined);
+    };
+  }, []);
   const [status, setStatus] = useState("Add one or more sequences to create an offline alignment.");
   const [isError, setIsError] = useState(false);
 
@@ -83,7 +98,17 @@ export function AlignmentPanel({ document, close, chooseFiles, listMethods, alig
           documentToAlignmentSequence(addedDocument, `${filePath.split(/[\\/]/).pop() ?? "Sequence"} ${index + 1}`)
         )
         .filter(({ sequence }) => sequence.length > 0);
-      setSequences((current) => [...current, ...added]);
+      // Two files exported from the same record carry the same id, as does the vector's own
+      // file added as a read. The alignment view keys its tracks by id, so each one is given
+      // one of its own.
+      setSequences((current) => {
+        const taken = new Set(current.map(({ id }) => id));
+        return [...current, ...added.map((sequence) => {
+          const id = taken.has(sequence.id) ? crypto.randomUUID() : sequence.id;
+          taken.add(id);
+          return { ...sequence, id };
+        })];
+      });
       const warnings = files.flatMap((file) => file.warnings ?? []);
       if (added.length) {
         setStatus([`Added ${added.length} sequence(s).`, ...warnings].join(" "));
@@ -104,19 +129,25 @@ export function AlignmentPanel({ document, close, chooseFiles, listMethods, alig
       setIsError(true);
       return;
     }
-    if (!sequences[0]!.sequence) {
+    // Edits made while the panel was open count: the reference is the vector as it is now.
+    const reference = getDocument
+      ? { ...documentToAlignmentSequence(getDocument(), "Current Sequence"), name: sequences[0]!.name }
+      : sequences[0]!;
+    const toAlign = [reference, ...sequences.slice(1)];
+    if (!reference.sequence) {
       setStatus("The current document has no sequence to align the others to.");
       setIsError(true);
       return;
     }
     setBusy(true);
+    busyRef.current = true;
     const methodInfo = methods.find((item) => item.method === method) ?? BUILT_IN_METHOD;
     setStatus(`Running ${methodInfo.label} locally…`);
     setIsError(false);
     try {
       const result = await align({
         // A cleared name box falls back to a number instead of failing the request.
-        sequences: sequences.map((sequence, index) => ({
+        sequences: toAlign.map((sequence, index) => ({
           ...sequence,
           name: sequence.name.trim() || `Sequence ${index + 1}`
         })),
@@ -130,14 +161,17 @@ export function AlignmentPanel({ document, close, chooseFiles, listMethods, alig
             ? { clustaloIterations }
             : {}
       });
+      if (!mountedRef.current) return;
       apply(result);
-      setStatus(`Alignment complete: ${sequences.length} sequences.`);
+      setStatus(`Alignment complete: ${toAlign.length} sequences.`);
       close();
     } catch (error) {
+      if (!mountedRef.current) return;
       setStatus(describeError(error, "Alignment failed."));
       setIsError(true);
     } finally {
-      setBusy(false);
+      busyRef.current = false;
+      if (mountedRef.current) setBusy(false);
     }
   };
 

@@ -1,5 +1,5 @@
 import { createElement, type ReactNode } from "react";
-import type { DocumentRevision, SequenceDocument } from "@ove/contracts";
+import type { RevisionSummary, SequenceDocument } from "@ove/contracts";
 import type { AuxiliaryTool, EditorSession } from "@ove/editor-engine";
 import { AlignmentPanel } from "./AlignmentPanel";
 import { AutoAnnotatePanel } from "./AutoAnnotatePanel";
@@ -8,11 +8,13 @@ import { PrimerDesignPanel } from "./PrimerDesignPanel";
 import { VersionHistoryPanel } from "./VersionHistoryPanel";
 
 export interface ToolContext {
+  /** The document when the panel was rendered; panels that act later read session.getDocument(). */
   document: SequenceDocument;
   session: EditorSession;
   close(): void;
-  listRevisions(): Promise<DocumentRevision[]>;
-  restoreRevision(revision: DocumentRevision): void;
+  listRevisions(): Promise<RevisionSummary[]>;
+  /** Fetches the checkpoint and loads it as an unsaved edit. False when it could not be read. */
+  restoreRevision(revision: RevisionSummary): Promise<boolean>;
 }
 
 export interface ToolDefinition {
@@ -33,6 +35,10 @@ const definitions: ToolDefinition[] = [
     render: ({ document, session, close }) => createElement(PrimerDesignPanel, {
       document,
       selection: session.getSelection(),
+      // OVE's shortcuts keep working while the panel is open, so the buttons that read the
+      // vector ask for it when clicked rather than using the copy the panel opened with.
+      getDocument: () => session.getDocument(),
+      getSelection: () => session.getSelection(),
       design: (request) => window.desktopApi.designPrimers(request),
       cancel: () => window.desktopApi.cancelPrimerDesign(),
       close
@@ -42,8 +48,9 @@ const definitions: ToolDefinition[] = [
     id: "clone-wizard",
     label: "Clone Wizard",
     toolbarTool: null,
-    render: ({ document, close }) => createElement(CloneWizardPanel, {
+    render: ({ document, session, close }) => createElement(CloneWizardPanel, {
       document,
+      getDocument: () => session.getDocument(),
       designPrimers: (request) => window.desktopApi.designPrimers(request),
       openClone: (cloned, notices) => window.desktopApi.openDocumentInNewWindow({ document: cloned, notices }),
       close
@@ -55,6 +62,7 @@ const definitions: ToolDefinition[] = [
     toolbarTool: "alignmentTool",
     render: ({ document, session, close }) => createElement(AlignmentPanel, {
       document,
+      getDocument: () => session.getDocument(),
       chooseFiles: () => window.desktopApi.chooseAlignmentFiles(),
       listMethods: listAlignmentMethods,
       align: (request) => window.desktopApi.runAlignment(request),
@@ -77,9 +85,11 @@ const definitions: ToolDefinition[] = [
     id: `auto-annotate-${kind}`,
     label: `Auto Annotate ${kind[0]!.toUpperCase()}${kind.slice(1)}`,
     toolbarTool: null,
-    render: ({ document, session, close }) => createElement(AutoAnnotatePanel, {
+    render: ({ session, close }) => createElement(AutoAnnotatePanel, {
+      // One panel component serves all three kinds; the key gives each a fresh state.
+      key: kind,
       kind,
-      document,
+      getDocument: () => session.getDocument(),
       apply: (nextDocument) => session.updateDocument(nextDocument),
       close
     })

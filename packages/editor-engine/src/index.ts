@@ -39,6 +39,8 @@ export interface EditorMountOptions {
   /** Desktop file actions surfaced in the editor's File menu. */
   onNewWindow?(): void;
   onOpenFiles?(): void;
+  /** Closes this window (asking about unsaved changes first). */
+  onCloseWindow?(): void;
   /** The Import tool replaced the document with another sequence. */
   onImport?(document: SequenceDocument): void;
   onRename(name: string): void;
@@ -52,8 +54,13 @@ export interface EditorMountOptions {
 export interface EditorSession {
   getDocument(): SequenceDocument;
   getSelection(): SequenceSelection | null;
-  /** Replaces the document. Counts as an unsaved change until markSaved() is called. */
-  updateDocument(document: SequenceDocument, clearHistory?: boolean): void;
+  /**
+   * Replaces the document as one undoable edit (auto-annotate, restoring a version). Counts as
+   * an unsaved change until markSaved() is called. The view settings the user chose are kept.
+   */
+  updateDocument(document: SequenceDocument): void;
+  /** Gives the document the name it was saved under, without touching the view or undo history. */
+  setName(name: string): void;
   /** True while the editor holds changes made since it was mounted or last marked as saved. */
   isDirty(): boolean;
   markSaved(): void;
@@ -180,7 +187,18 @@ function makeMenuFilter(options: EditorMountOptions) {
         (item) => !isMenuItem(item) || !item.oveElectronItem
       );
       while (remaining[0] === "--") remaining.shift();
-      fileMenu.submenu = desktopItems.length ? [...desktopItems, "--", ...remaining] : remaining;
+      while (remaining[remaining.length - 1] === "--") remaining.pop();
+      const closeItems: MenuEntry[] = options.onCloseWindow
+        ? ["--", {
+          oveElectronItem: "close-window",
+          text: "Close Window",
+          // A label only: the native menu's Close item owns the shortcut and asks about changes.
+          hotkey: "mod+w",
+          shouldDismissPopover: true,
+          onClick: options.onCloseWindow
+        }]
+        : [];
+      fileMenu.submenu = [...(desktopItems.length ? [...desktopItems, "--"] : []), ...remaining, ...closeItems];
       const historyIndex = fileMenu.submenu.findIndex(
         (item) => isMenuItem(item) && item.cmd === "viewRevisionHistory"
       );
@@ -293,7 +311,9 @@ export class TeselagenOveAdapter implements EditorEngine {
       // confirms the import. The desktop shell is told so Save stops targeting the old file.
       onImport: (document: SequenceDocument) => {
         currentOptions = { ...currentOptions, document };
-        instance.updateEditor({ menuFilter: makeMenuFilter(currentOptions) });
+        // OVE loads the import outside its undo tracking, so Undo would otherwise step back into
+        // the previous file's sequence, which this window has already let go of.
+        instance.updateEditor({ menuFilter: makeMenuFilter(currentOptions), sequenceDataHistory: {} });
         currentOptions.onImport?.(document);
         return document;
       },
@@ -357,35 +377,63 @@ export class TeselagenOveAdapter implements EditorEngine {
     // Documents pushed in from outside (auto-annotate, restore) bypass OVE's edit tracking.
     let replacedSinceSave = false;
     let replacements = 0;
-    let hasMounted = false;
-    const updateDocument = (document: SequenceDocument, clearHistory = false): void => {
+    // Every document handed to OVE carries an id of its own. OVE replaces a missing id with
+    // the fixed "initialLoadId" on the next change, and an undo back to a snapshot without
+    // one produced that same value again: after Save, Undo then looked unchanged and the
+    // window closed without asking.
+    const withStateId = (document: SequenceDocument): SequenceDocument =>
+      ({ ...document, stateTrackingId: crypto.randomUUID() });
+
+    // The first load lays out the panels and view settings. Later replacements keep the tabs
+    // the user arranged (including alignment results) and the annotations they chose to show.
+    instance.updateEditor({
+      sequenceData: withStateId(options.document),
+      menuFilter: makeMenuFilter(currentOptions),
+      sequenceDataHistory: {},
+      showCicularViewInternalLabels: true,
+      annotationVisibility: { orfTranslations: false },
+      readOnly: false,
+      panelsShown: buildPanelsShown(options.document),
+      annotationsToSupport: {
+        features: true,
+        translations: true,
+        parts: true,
+        orfs: true,
+        cutsites: true,
+        primers: true
+      }
+    });
+    savedStateId = stateId();
+
+    const updateDocument = (document: SequenceDocument): void => {
       currentOptions = { ...currentOptions, document };
-      replacedSinceSave = hasMounted;
+      replacedSinceSave = true;
       replacements += 1;
-      // Panels are laid out once; later updates (save, restore, auto-annotate) keep the tabs
-      // the user arranged, including open alignment results.
-      const panelsShown = hasMounted ? undefined : buildPanelsShown(document);
-      hasMounted = true;
+      const state = instance.getState() as OveEditorState & {
+        sequenceDataHistory?: { past?: unknown[] };
+        caretPosition?: number;
+        annotationVisibility?: Record<string, unknown>;
+        annotationLabelVisibility?: Record<string, unknown>;
+      };
+      // OVE's updateEditor never records an undo step, so the current document is pushed onto
+      // the undo stack here: Undo then returns to it instead of skipping past it.
+      const past = [...(state.sequenceDataHistory?.past ?? []), {
+        sequenceData: state.sequenceData,
+        selectionLayer: state.selectionLayer,
+        caretPosition: state.caretPosition
+      }];
       instance.updateEditor({
-        sequenceData: document,
+        sequenceData: withStateId(document),
         menuFilter: makeMenuFilter(currentOptions),
-        ...(clearHistory ? { sequenceDataHistory: {} } : {}),
-        showCicularViewInternalLabels: true,
-        annotationVisibility: { orfTranslations: false },
-        readOnly: false,
-        ...(panelsShown ? { panelsShown } : {}),
-        annotationsToSupport: {
-          features: true,
-          translations: true,
-          parts: true,
-          orfs: true,
-          cutsites: true,
-          primers: true
-        }
+        sequenceDataHistory: { past, future: [] }
+      });
+      // updateEditor hides cut sites and translations on large sequences and labels on busy
+      // ones; that suits a first load, not a document the user is already looking at.
+      instance.updateEditor({
+        ...(state.annotationVisibility ? { annotationVisibility: state.annotationVisibility } : {}),
+        ...(state.annotationLabelVisibility ? { annotationLabelVisibility: state.annotationLabelVisibility } : {})
       });
     };
-    updateDocument(options.document, true);
-    savedStateId = stateId();
 
     return {
       getDocument: () => {
@@ -394,6 +442,12 @@ export class TeselagenOveAdapter implements EditorEngine {
       },
       getSelection: () => normalizeSelection(instance.getState()),
       updateDocument,
+      setName: (name) => {
+        const current = instance.getState().sequenceData ?? {};
+        if (current.name === name) return;
+        currentOptions = { ...currentOptions, document: { ...currentOptions.document, name } };
+        instance.updateEditor({ sequenceData: { name }, justPassingPartialSeqData: true });
+      },
       isDirty: () => replacedSinceSave || stateId() !== savedStateId,
       markSaved: () => {
         replacedSinceSave = false;

@@ -42,6 +42,7 @@ import {
   countAnnotations,
   documentNameFromPath,
   fileNameForSequence,
+  findLaunchFiles,
   isAnnotationOnlyFormat,
   isSequenceOnlyFormat,
   openFileFilters,
@@ -82,11 +83,16 @@ const WINDOW_CASCADE_OFFSET = 28;
 
 const applicationRoot = app.isPackaged ? app.getAppPath() : path.resolve(__dirname, "../..");
 const windows = new Map<number, WindowRecord>();
-const pendingMacFiles: string[] = [];
+/** Files asked for (open-file, a second launch) before startup finished; opened once it has. */
+const pendingLaunchFiles: string[] = [];
+/** Services are loaded, IPC is registered and the launch files have their windows. */
+let startupDone = false;
 let historyService: HistoryService;
 let preferencesService: PreferencesService;
 let recentDirectory: RecentDirectory;
 let updateDownloaded = false;
+/** Replayed to windows that open (or reload) after it was sent. */
+let lastUpdateStatus: UpdateStatus | null = null;
 /** Quit was requested; it resumes once a window that asked about unsaved changes has closed. */
 let quitRequested = false;
 
@@ -97,13 +103,19 @@ app.on("second-instance", (_event, commandLine, workingDirectory) => {
   // Relative paths belong to the folder the second launch was started from, not ours.
   const requestedPaths = findLaunchFiles(commandLine, !app.isPackaged)
     .map((requestedPath) => path.resolve(workingDirectory, requestedPath));
+  if (!startupDone) {
+    pendingLaunchFiles.push(...requestedPaths);
+    return;
+  }
   if (requestedPaths.length) void Promise.all(requestedPaths.map(openPathOrReport));
-  else focusedWindow()?.focus();
+  else bringToFront(focusedWindow());
 });
 
 app.on("open-file", (event, filePath) => {
   event.preventDefault();
-  if (!app.isReady()) pendingMacFiles.push(filePath);
+  // Until startup has finished, a file opened now would race the launch files: the window
+  // count read there could miss it and add an empty Untitled window next to it.
+  if (!startupDone) pendingLaunchFiles.push(filePath);
   else void openPathOrReport(filePath);
 });
 
@@ -121,11 +133,14 @@ app.whenReady().then(async () => {
   });
   configureAutoUpdater();
 
-  const launchPaths = pendingMacFiles.length
-    ? [...new Set(pendingMacFiles.splice(0))]
-    : findLaunchFiles(process.argv, !app.isPackaged);
-  const failures = (await Promise.all(launchPaths.map(openPath)))
-    .filter((failure): failure is string => failure !== undefined);
+  const failures: string[] = [];
+  let launchPaths = [...new Set([...findLaunchFiles(process.argv, !app.isPackaged), ...pendingLaunchFiles.splice(0)])];
+  // Files can keep arriving while the first ones are parsed; each batch is opened in turn.
+  while (launchPaths.length) {
+    failures.push(...(await Promise.all(launchPaths.map(openPath)))
+      .filter((failure): failure is string => failure !== undefined));
+    launchPaths = [...new Set(pendingLaunchFiles.splice(0))];
+  }
   // Also when every launch file failed to open: without a window, Windows and Linux would keep
   // an invisible process alive that nothing can quit. The reason is shown inside that window
   // rather than in a dialog that has to be dismissed before anything appears.
@@ -134,6 +149,9 @@ app.whenReady().then(async () => {
   } else {
     failures.forEach(reportOpenFailure);
   }
+  startupDone = true;
+  // Anything that arrived while the empty window above was being created.
+  for (const filePath of new Set(pendingLaunchFiles.splice(0))) void openPathOrReport(filePath);
 });
 
 app.on("before-quit", () => {
@@ -141,7 +159,8 @@ app.on("before-quit", () => {
 });
 
 app.on("activate", () => {
-  if (!BrowserWindow.getAllWindows().length) void createWindow({ document: { circular: true } });
+  // Startup creates the first window itself.
+  if (startupDone && !BrowserWindow.getAllWindows().length) void createWindow({ document: { circular: true } });
 });
 
 app.on("window-all-closed", () => {
@@ -153,9 +172,7 @@ async function createWindow(launchContext: LaunchContext, openedFrom?: string): 
   if (sourcePath) {
     const existing = findWindowByPath(sourcePath);
     if (existing) {
-      if (existing.browserWindow.isMinimized()) existing.browserWindow.restore();
-      existing.browserWindow.show();
-      existing.browserWindow.focus();
+      bringToFront(existing.browserWindow);
       return existing.browserWindow;
     }
   }
@@ -245,9 +262,7 @@ async function openPath(requestedPath: string): Promise<string | undefined> {
     const filePath = await canonicalPath(requestedPath);
     const existing = findWindowByPath(filePath);
     if (existing) {
-      if (existing.browserWindow.isMinimized()) existing.browserWindow.restore();
-      existing.browserWindow.show();
-      existing.browserWindow.focus();
+      bringToFront(existing.browserWindow);
       return undefined;
     }
     const { documents, warnings } = await parseSequenceFile(filePath);
@@ -366,6 +381,13 @@ function registerIpcHandlers(): void {
             "already exists. Choose a name ending in .gb, .fasta or .json."
           );
         }
+        // Two windows bound to one file would overwrite each other's saves.
+        const owner = findWindowByPath(filePath);
+        if (owner && owner !== record) {
+          throw new Error(
+            `${path.basename(filePath)} is open in another window. Close that window first, or choose another name.`
+          );
+        }
         await recentDirectory.remember(filePath);
       }
 
@@ -390,12 +412,14 @@ function registerIpcHandlers(): void {
       record.openedFrom = undefined;
       record.saveDirectory = undefined;
       setEdited(record, false);
-      try {
-        await historyService.record(filePath, document);
-      } catch (error) {
-        // The file is on disk; a checkpoint that could not be written must not report a failed save.
-        console.warn(`Could not record a version checkpoint: ${errorMessage(error)}`);
-      }
+      // Recorded after replying: the file is on disk, and a large document's checkpoint must
+      // neither hold up the save nor report it as failed.
+      const savedPath = filePath;
+      setImmediate(() => {
+        historyService.record(savedPath, document).catch((error: unknown) => {
+          console.warn(`Could not record a version checkpoint: ${errorMessage(error)}`);
+        });
+      });
 
       const lostAnnotations = isSequenceOnlyFormat(filePath) ? countAnnotations(document) : 0;
       const warning = lostAnnotations
@@ -501,6 +525,17 @@ function registerIpcHandlers(): void {
     return updatePreferences(parseIpcRequest(preferencesPatchSchema, input) as Partial<AppPreferences>);
   });
 
+  ipcMain.handle(IPC_CHANNELS.getUpdateStatus, (event) => {
+    getRecord(event);
+    // A window opened (or reloaded) after "Update downloaded" was announced still offers Restart.
+    return lastUpdateStatus?.state === "downloaded" ? lastUpdateStatus : null;
+  });
+
+  ipcMain.handle(IPC_CHANNELS.closeWindow, (event) => {
+    // Goes through the window's close handler, which asks about unsaved changes.
+    getRecord(event).browserWindow.close();
+  });
+
   ipcMain.handle(IPC_CHANNELS.restartForUpdate, async (event) => {
     const record = getRecord(event);
     if (!updateDownloaded) return;
@@ -598,6 +633,17 @@ async function confirmClose(record: WindowRecord): Promise<void> {
     });
     if (browserWindow.isDestroyed()) return;
     if (response === 0) {
+      if (browserWindow.webContents.isCrashed()) {
+        // Nothing is left in the page to save; waiting for it would leave the close pending
+        // until some later save, which would then close the window unexpectedly.
+        quitRequested = false;
+        await dialog.showMessageBox(browserWindow, {
+          type: "error",
+          message: "The changes cannot be saved because this window stopped responding.",
+          detail: "Reload the window to continue working, or close it with Don't Save."
+        });
+        return;
+      }
       record.closeAfterSave = true;
       browserWindow.webContents.send(IPC_CHANNELS.nativeCommand, "save" satisfies NativeCommand);
     } else if (response === 1) {
@@ -633,6 +679,7 @@ async function reloadWindow(target: BaseWindow | undefined, ignoreCache: boolean
 
 function configureAutoUpdater(): void {
   const send = (status: UpdateStatus): void => {
+    lastUpdateStatus = status;
     for (const { browserWindow } of windows.values()) {
       browserWindow.webContents.send(IPC_CHANNELS.updateStatus, status);
     }
@@ -705,24 +752,33 @@ function currentWindowBackground(): string {
   return nativeTheme.shouldUseDarkColors ? WINDOW_BACKGROUND.dark : WINDOW_BACKGROUND.light;
 }
 
+function bringToFront(browserWindow: BrowserWindow | undefined): void {
+  if (!browserWindow || browserWindow.isDestroyed()) return;
+  if (browserWindow.isMinimized()) browserWindow.restore();
+  browserWindow.show();
+  browserWindow.focus();
+}
+
 function sendNativeCommand(command: NativeCommand): void {
   focusedWindow()?.webContents.send(IPC_CHANNELS.nativeCommand, command);
 }
 
 function findWindowByPath(filePath: string): WindowRecord | undefined {
-  const normalized = path.normalize(filePath);
+  const normalized = comparablePath(filePath);
   return [...windows.values()].find(({ launchContext, openedFrom }) => {
     const sourcePath = launchContext.filePath ?? openedFrom;
-    return sourcePath !== undefined && path.normalize(sourcePath) === normalized;
+    return sourcePath !== undefined && comparablePath(sourcePath) === normalized;
   });
 }
 
-export function findLaunchFiles(commandLine: string[], development: boolean): string[] {
-  const candidates = commandLine.slice(development ? 2 : 1);
-  return [...new Set(candidates.filter((candidate) => {
-    if (!candidate || candidate.startsWith("-") || candidate === ".") return false;
-    return path.extname(candidate).length > 0;
-  }))];
+/**
+ * A path as the file system compares it. realpath already settles the spelling of a file that
+ * exists; a Save As target that does not exist yet is matched here, and on macOS and Windows
+ * "Plasmid.gb" and "plasmid.gb" are one file, so a window must not be bound to each.
+ */
+function comparablePath(filePath: string): string {
+  const normalized = path.normalize(filePath);
+  return process.platform === "linux" ? normalized : normalized.toLowerCase();
 }
 
 function isAllowedRendererUrl(targetUrl: string): boolean {

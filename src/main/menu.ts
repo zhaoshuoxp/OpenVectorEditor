@@ -108,6 +108,10 @@ function defaultTemplate(actions: MenuActions): MenuItemConstructorOptions[] {
       submenu: [
         { label: "New File", accelerator: "CmdOrCtrl+N", click: actions.createNewWindow },
         { label: "Open", accelerator: "CmdOrCtrl+O", click: () => void actions.openFiles() },
+        { type: "separator" },
+        // Goes through the window's own close handler, which asks about unsaved changes.
+        { role: "close", label: "Close Window" },
+        { type: "separator" },
         { role: "quit" }
       ]
     },

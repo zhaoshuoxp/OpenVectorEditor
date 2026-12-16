@@ -1,11 +1,12 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import type { AnnotationKind, SequenceAnnotation, SequenceDocument } from "@ove/contracts";
 import { normalizeDnaSequence } from "@ove/editor-engine/sequence";
 import { PanelHeader } from "./PrimerDesignPanel";
 
 interface AutoAnnotatePanelProps {
   kind: Extract<AnnotationKind, "features" | "parts" | "primers">;
-  document: SequenceDocument;
+  /** The editor's current document, read when matches are searched for and added. */
+  getDocument(): SequenceDocument;
   close(): void;
   apply(document: SequenceDocument): void;
 }
@@ -19,21 +20,25 @@ interface AnnotationTemplate {
   matchType: "dna" | "protein";
 }
 
-export function AutoAnnotatePanel({ kind, document, close, apply }: AutoAnnotatePanelProps) {
+export function AutoAnnotatePanel({ kind, getDocument, close, apply }: AutoAnnotatePanelProps) {
   const label = kind === "features" ? "Features" : kind === "parts" ? "Parts" : "Primers";
   const [source, setSource] = useState("");
   const [format, setFormat] = useState<"csv" | "ape">("csv");
   const [status, setStatus] = useState("Paste a CSV table or ApE feature list to find annotations in this sequence.");
   const [isError, setIsError] = useState(false);
   const [matches, setMatches] = useState<SequenceAnnotation[]>([]);
-  const sequenceLength = useMemo(() => normalizeDnaSequence(document.sequence).length, [document.sequence]);
+  /** The sequence and topology the matches were found in; their coordinates belong to it. */
+  const [searched, setSearched] = useState<{ sequence: string; circular: boolean } | null>(null);
+  const [sequenceLength] = useState(() => normalizeDnaSequence(getDocument().sequence).length);
 
   const preview = (): void => {
+    const document = getDocument();
     try {
       const templates = format === "csv" ? parseCsvTemplates(source) : parseApeTemplates(source);
       if (!templates.length) throw new Error("No annotation rows were found.");
       const found = templates.flatMap((template) => findTemplateMatches(document, template));
       setMatches(found);
+      setSearched({ sequence: normalizeDnaSequence(document.sequence), circular: document.circular !== false });
       setStatus(found.length ? `Found ${found.length} ${label.toLowerCase()}.` : `No ${label.toLowerCase()} were found in this sequence.`);
       setIsError(!found.length);
     } catch (error) {
@@ -45,6 +50,20 @@ export function AutoAnnotatePanel({ kind, document, close, apply }: AutoAnnotate
 
   const addMatches = (): void => {
     if (!matches.length) return;
+    // The editor stays usable while this panel is open: an edit (or Undo) made since the search
+    // moved the bases the matches point at, and writing back the old copy would discard it.
+    const document = getDocument();
+    if (
+      !searched ||
+      normalizeDnaSequence(document.sequence) !== searched.sequence ||
+      (document.circular !== false) !== searched.circular
+    ) {
+      setMatches([]);
+      setSearched(null);
+      setStatus("The sequence changed after the search. Click Find Matches again.");
+      setIsError(true);
+      return;
+    }
     apply({ ...document, [kind]: [...existingAnnotations(document[kind]), ...matches] });
     close();
   };

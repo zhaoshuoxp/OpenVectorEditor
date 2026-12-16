@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   AppPreferences,
-  DocumentRevision,
   LaunchContext,
+  RevisionSummary,
   SequenceDocument,
   ThemeMode,
   UpdateStatus
@@ -79,6 +79,7 @@ export function App() {
         onOpenTool: setActiveTool,
         onNewWindow: () => void window.desktopApi.newWindow(),
         onOpenFiles: () => void window.desktopApi.openFiles(),
+        onCloseWindow: () => void window.desktopApi.closeWindow(),
         onRename: setTitle,
         onImport: (imported) => {
           // Save used to write the imported sequence over the file this window was opened from.
@@ -146,15 +147,29 @@ export function App() {
 
   useEffect(() => {
     if (!window.desktopApi) return;
+    let active = true;
     const removeNative = window.desktopApi.onNativeCommand((command) => {
       if (command === "primer-design") setActiveTool("primer-design");
       if (command === "open-file") void window.desktopApi.openFiles();
       // Sent when the user chose "Save" in the unsaved-changes prompt.
       if (command === "save" && sessionRef.current) void saveDocument("save", sessionRef.current.getDocument());
     });
-    const removeUpdate = window.desktopApi.onUpdateStatus(setUpdateStatus);
+    // Updater events sent before this page was listening (the check starts while the window is
+    // still loading) are not replayed, so the latest one is asked for. A status that arrived
+    // by event in the meantime is newer and stays.
+    let receivedStatus = false;
+    const removeUpdate = window.desktopApi.onUpdateStatus((status) => {
+      receivedStatus = true;
+      setUpdateStatus(status);
+    });
+    void window.desktopApi.getUpdateStatus()
+      .then((status) => {
+        if (active && status && !receivedStatus) setUpdateStatus(status);
+      })
+      .catch(() => undefined);
     const removePreferences = window.desktopApi.onPreferencesChanged(applyPreferences);
     return () => {
+      active = false;
       removeNative();
       removeUpdate();
       removePreferences();
@@ -186,7 +201,9 @@ export function App() {
     // while) is newer than what was saved: it stays in the editor and still counts as unsaved.
     const editedMeanwhile = sessionRef.current?.contentToken() !== tokenAtRequest;
     if (!editedMeanwhile) {
-      sessionRef.current?.updateDocument(savedDocument);
+      // Only the name can differ from what is on screen, and updateDocument would add an undo
+      // step and rebuild the view for nothing; setName leaves both alone.
+      if (savedDocument.name !== undefined) sessionRef.current?.setName(savedDocument.name);
       sessionRef.current?.markSaved();
     }
     // The main process cleared its flag when it wrote the file. Reporting again keeps the two
@@ -217,12 +234,27 @@ export function App() {
   const getDocument = (): SequenceDocument => sessionRef.current?.getDocument() ?? launch?.document ?? {};
   const closeTool = (): void => setActiveTool(null);
   const listRevisions = useCallback(() => window.desktopApi.listRevisions(), []);
-  const restoreRevision = (revision: DocumentRevision): void => {
-    const restored = { ...revision.document, name: revision.document.name || "Untitled Sequence" };
-    sessionRef.current?.updateDocument(restored);
+  /** The list only holds summaries, so the document is fetched now. False when it could not be loaded. */
+  const restoreRevision = async (revision: RevisionSummary): Promise<boolean> => {
+    let full;
+    try {
+      full = await window.desktopApi.getRevision(revision.id);
+    } catch (error) {
+      notifyError(`The version could not be restored: ${describeError(error, "unknown error")}`);
+      return false;
+    }
+    if (!full) {
+      notifyError("That version is no longer available; it may have been removed from the history.");
+      return false;
+    }
+    const session = sessionRef.current;
+    if (!session) return false;
+    const restored = { ...full.document, name: full.document.name || "Untitled Sequence" };
+    session.updateDocument(restored);
     setLaunch((current) => current ? { ...current, document: restored } : current);
     setTitle(restored.name);
     notifySuccess("Version restored as an unsaved edit.");
+    return true;
   };
   const activeToolDefinition = activeTool ? TOOL_REGISTRY.get(activeTool) : undefined;
   const activeSession = sessionRef.current;

@@ -122,6 +122,7 @@
       "repo": "OpenVectorEditor",
       "owner": "zhaoshuoxp"
     },
+    "afterPack": "scripts/normalize-resource-permissions.js",
     "afterSign": "dist/main/notarize.cjs",
     "mac": {
       "icon": "build/icon.icns",

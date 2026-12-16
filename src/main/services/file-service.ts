@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { promises as fs } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import type { SequenceDocument } from "@ove/contracts";
 
 const fastaExtensions = new Set([".fa", ".fas", ".fasta", ".fna", ".ffn", ".faa"]);
@@ -13,13 +14,46 @@ async function parserModule() {
   return import("@teselagen/bio-parsers");
 }
 
+/**
+ * The path a file is known by everywhere (open windows, history, recent folders): absolute,
+ * with symbolic links resolved. A file that does not exist yet (the target of Save As) still
+ * resolves its folder, so a document saved into a linked folder and later reopened through
+ * that link is recognised as the same file.
+ */
 export async function canonicalPath(filePath: string): Promise<string> {
   const absolute = path.resolve(filePath);
   try {
     return await fs.realpath(absolute);
   } catch {
-    return absolute;
+    try {
+      return path.join(await fs.realpath(path.dirname(absolute)), path.basename(absolute));
+    } catch {
+      return absolute;
+    }
   }
+}
+
+/**
+ * A file named on the command line. Linux desktop entries launch with %U, so file managers
+ * pass file:// URIs ("file:///home/u/My%20Plasmid.gb") rather than paths.
+ */
+export function launchArgumentPath(argument: string): string | undefined {
+  if (!/^file:/i.test(argument)) return argument;
+  try {
+    return fileURLToPath(argument);
+  } catch {
+    return undefined;
+  }
+}
+
+/** Sequence files named on a command line, skipping the executable (and the app folder in development). */
+export function findLaunchFiles(commandLine: string[], development: boolean): string[] {
+  const candidates = commandLine.slice(development ? 2 : 1);
+  return [...new Set(candidates.flatMap((candidate) => {
+    if (!candidate || candidate.startsWith("-") || candidate === ".") return [];
+    const filePath = launchArgumentPath(candidate);
+    return filePath && path.extname(filePath).length > 0 ? [filePath] : [];
+  }))];
 }
 
 /** Formats bio-parsers reads as raw bytes rather than text. */
@@ -214,8 +248,15 @@ export async function atomicWriteSequenceDocument(
     `.${path.basename(resolvedPath)}.${randomUUID()}.tmp`
   );
 
+  // A save replaces the file, so the replacement takes over the original's permissions: a
+  // group-writable file in a shared folder must stay group-writable after someone saves it.
+  const existingMode = await fs.stat(resolvedPath).then((stats) => stats.mode & 0o7777, () => undefined);
+
   try {
     await fs.writeFile(temporaryPath, contents, "utf8");
+    if (existingMode !== undefined && process.platform !== "win32") {
+      await fs.chmod(temporaryPath, existingMode).catch(() => undefined);
+    }
     try {
       await fs.rename(temporaryPath, resolvedPath);
     } catch {

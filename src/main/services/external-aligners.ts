@@ -87,7 +87,9 @@ export function buildAlignerCommand(
       if (paths.platform === "win32") {
         return {
           command: executable,
-          args: ["/usr/bin/mafft", ...flags, toMsysPath(inputFile)],
+          // The input is named relative to the work folder this runs in, for the same reason
+          // as MUSCLE's and Clustal Omega's below.
+          args: ["/usr/bin/mafft", ...flags, "input.fasta"],
           // Mirrors mafft.bat from the official Windows package.
           pathPrefix: "/usr/bin/:",
           env: {
@@ -110,7 +112,9 @@ export function buildAlignerCommand(
     case "muscle":
       return {
         command: executable,
-        args: ["-align", inputFile, "-output", outputFile],
+        // Relative to the work folder it runs in: Windows hands argv to these programs in the
+        // ANSI code page, which cannot spell every user's temp folder.
+        args: ["-align", "input.fasta", "-output", "output.fasta"],
         env: {},
         outputFile
       };
@@ -119,8 +123,8 @@ export function buildAlignerCommand(
       return {
         command: executable,
         args: [
-          "-i", inputFile,
-          "-o", outputFile,
+          "-i", "input.fasta",
+          "-o", "output.fasta",
           "--outfmt=fa",
           "--output-order=input-order",
           "--force",
@@ -178,6 +182,8 @@ export function parseAlignedFasta(fasta: string, inputs: string[]): string[] {
 export class ExternalAligners {
   private readonly activeProcesses = new Set<ChildProcess>();
   private readonly cancelledProcesses = new WeakSet<ChildProcess>();
+  /** Bumped by cancelAll, so a run still preparing its files when cancelled never starts. */
+  private cancellations = 0;
 
   public constructor(private readonly paths: AlignerPaths) {}
 
@@ -201,9 +207,11 @@ export class ExternalAligners {
     if (!this.isAvailable(method)) {
       throw new Error(`${BUNDLED_ALIGNERS[method].label} is not included in this build for ${this.paths.platform}.`);
     }
+    const cancellations = this.cancellations;
     const workDirectory = await fs.mkdtemp(path.join(os.tmpdir(), "ove-align-"));
     try {
       await fs.writeFile(path.join(workDirectory, "input.fasta"), toFasta(sequences), "utf8");
+      if (this.cancellations !== cancellations) throw new Error("The alignment was cancelled.");
       const command = buildAlignerCommand(method, this.paths, workDirectory, options);
       const stdout = await this.run(command, workDirectory, BUNDLED_ALIGNERS[method].label);
       const output = command.outputFile ? await fs.readFile(command.outputFile, "utf8") : stdout;
@@ -214,6 +222,7 @@ export class ExternalAligners {
   }
 
   public cancelAll(): void {
+    this.cancellations += 1;
     for (const child of this.activeProcesses) {
       this.cancelledProcesses.add(child);
       killTree(child);

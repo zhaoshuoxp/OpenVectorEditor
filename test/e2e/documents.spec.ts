@@ -151,6 +151,48 @@ test("asks before closing a window with unsaved changes", async () => {
   expect(await fs.readFile(path.join(directory, "work.gb"), "utf8")).toContain("UNSAVED");
 });
 
+test("asks before closing when the change that was saved has since been undone", async () => {
+  const genbank = await plasmid();
+  // Named after the sequence it holds, so saving does not rename the document: a save that
+  // renames gave the editor a new state id and hid this from an earlier version of this test.
+  const { application, page, directory } = await open({ "pA11990.gb": genbank }, "pA11990.gb");
+  // An edit made through the editor itself, so it is tracked the way the user's typing is.
+  await chooseMenu(page, "Edit", [/^Complement Entire Sequence$/]);
+  await page.waitForTimeout(800);
+  await save(page);
+  await expect(toast(page, /saved to/i)).toBeVisible();
+  const complemented = basesOf(await fs.readFile(path.join(directory, "pA11990.gb"), "utf8")).toLowerCase();
+  expect(complemented).not.toBe(basesOf(genbank).toLowerCase());
+
+  // The file now holds the edit and the editor no longer does, so closing has to ask. The
+  // editor used to count the first edit's undo as saved and close without a word.
+  await page.locator(".ve-tool-container-undoTool").getByRole("button").first().click();
+  await page.waitForTimeout(800);
+
+  await application.evaluate(() => { (globalThis as unknown as { promptAnswer: number }).promptAnswer = 2; });
+  await closeWindow(application);
+  await expect.poll(() => mainState(application, "prompts")).toHaveLength(1);
+  expect((await mainState(application, "prompts"))[0]).toMatch(/save the changes/i);
+  expect(await windowCount(application)).toBe(1);
+});
+
+test("File > Close Window closes the window and asks about unsaved changes first", async () => {
+  const genbank = await plasmid();
+  const { application, page } = await open({ "work.gb": genbank }, "work.gb");
+  await addFeature(page, "UNSAVED", basesOf(genbank).slice(300, 330));
+  await page.waitForTimeout(800);
+
+  // "Cancel" keeps the window, so the menu item goes through the same prompt as the close button.
+  await application.evaluate(() => { (globalThis as unknown as { promptAnswer: number }).promptAnswer = 2; });
+  await chooseMenu(page, "File", [/Close Window/]);
+  await expect.poll(() => mainState(application, "prompts")).toHaveLength(1);
+  expect(await windowCount(application)).toBe(1);
+
+  await application.evaluate(() => { (globalThis as unknown as { promptAnswer: number }).promptAnswer = 1; });
+  await chooseMenu(page, "File", [/Close Window/]);
+  await expect.poll(() => page.isClosed()).toBe(true);
+});
+
 test("saving from the close prompt asks where to put a document that has no file", async () => {
   const { application, page, directory } = await open({ "other.fasta": ">other\nATGGCTAGCAAAGGAGAAGAACTTTTCACTGGAGTTGTCC\n" });
   const chooser = page.waitForEvent("filechooser");

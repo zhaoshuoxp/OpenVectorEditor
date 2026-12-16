@@ -1,24 +1,33 @@
-import { useEffect, useState } from "react";
-import type { DocumentRevision } from "@ove/contracts";
+import { useEffect, useRef, useState } from "react";
+import type { RevisionSummary } from "@ove/contracts";
 import { describeError } from "../errors";
 import { PanelHeader } from "./PrimerDesignPanel";
 
 interface VersionHistoryPanelProps {
   close(): void;
-  list(): Promise<DocumentRevision[]>;
-  restore(revision: DocumentRevision): void;
+  list(): Promise<RevisionSummary[]>;
+  /** Resolves true once the version is loaded into the editor, false when it could not be. */
+  restore(revision: RevisionSummary): Promise<boolean>;
 }
 
-function revisionLength({ document }: DocumentRevision): string {
-  const protein = document.isProtein === true;
-  const length = (protein ? document.proteinSequence ?? document.sequence : document.sequence)?.length ?? 0;
-  return `${length.toLocaleString()} ${protein ? "aa" : "bp"}`;
+export function revisionLength({ length, isProtein }: RevisionSummary): string {
+  return `${length.toLocaleString()} ${isProtein ? "aa" : "bp"}`;
 }
 
 export function VersionHistoryPanel({ close, list, restore }: VersionHistoryPanelProps) {
-  const [revisions, setRevisions] = useState<DocumentRevision[]>([]);
+  const [revisions, setRevisions] = useState<RevisionSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [restoringId, setRestoringId] = useState<string | null>(null);
+  const [restoreError, setRestoreError] = useState("");
+  // The panel can be closed while a restore is still being fetched; nothing is set afterwards.
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -37,25 +46,48 @@ export function VersionHistoryPanel({ close, list, restore }: VersionHistoryPane
     };
   }, [list]);
 
+  const restoreRevision = async (revision: RevisionSummary): Promise<void> => {
+    if (restoringId) return;
+    setRestoringId(revision.id);
+    setRestoreError("");
+    let restored = false;
+    try {
+      restored = await restore(revision);
+    } catch (reason) {
+      if (mounted.current) setRestoreError(describeError(reason, "The version could not be restored."));
+    }
+    if (!mounted.current) return;
+    setRestoringId(null);
+    if (restored) close();
+    else setRestoreError((current) => current || "The version could not be restored. It stays in the list; the sequence in the editor was not changed.");
+  };
+
   return (
     <section className="toolPanel" aria-label="Version History">
       <PanelHeader title="Version History" close={close} />
       <div className="toolPanel__body toolPanel__body--narrow">
         <section className="toolCard">
           <h2>Saved Checkpoints</h2>
-          <p className="toolCard__help">Up to 50 successful saves are kept locally for this file. Restoring creates an unsaved edit and never overwrites the file.</p>
+          <p className="toolCard__help">Up to 50 successful saves are kept locally for this file, within 256 MB; the newest is always kept. Restoring creates an unsaved edit and never overwrites the file.</p>
           {loading && <p>Loading history…</p>}
           {error && <p className="toolStatus toolStatus--error">{error}</p>}
+          {restoreError && <p className="toolStatus toolStatus--error" role="alert" data-testid="restore-error">{restoreError}</p>}
           {!loading && !error && !revisions.length && <p className="historyEmpty">No saved checkpoints yet.</p>}
           <ol className="historyList">
             {revisions.map((revision) => (
               <li key={revision.id}>
                 <div>
-                  <strong>{revision.document.name || "Untitled Sequence"}</strong>
+                  <strong>{revision.name || "Untitled Sequence"}</strong>
                   <span>{new Date(revision.savedAt).toLocaleString()}</span>
                 </div>
                 <span>{revisionLength(revision)}</span>
-                <button type="button" onClick={() => { restore(revision); close(); }}>Restore</button>
+                <button
+                  type="button"
+                  disabled={restoringId !== null}
+                  onClick={() => void restoreRevision(revision)}
+                >
+                  {restoringId === revision.id ? "Restoring…" : "Restore"}
+                </button>
               </li>
             ))}
           </ol>

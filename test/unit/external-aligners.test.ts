@@ -35,7 +35,8 @@ describe("aligner commands", () => {
     expect(command.command).toBe(path.join(windowsPaths.root, "mafft", "usr", "bin", "bash.exe"));
     expect(command.args[0]).toBe("/usr/bin/mafft");
     expect(command.args).toContain("--auto");
-    expect(command.args.at(-1)).not.toContain("\\");
+    // Relative to the work folder it runs in, so no temp path goes through Windows' argv.
+    expect(command.args.at(-1)).toBe("input.fasta");
     expect(command.env.MAFFT_BINARIES).toBe("/usr/lib/mafft");
     expect(command.pathPrefix).toBe("/usr/bin/:");
   });
@@ -44,7 +45,10 @@ describe("aligner commands", () => {
     const muscle = buildAlignerCommand("muscle", windowsPaths, "C:\\Temp\\work");
     expect(path.basename(muscle.command)).toBe("muscle.exe");
     expect(muscle.args.slice(0, 1).concat(muscle.args.slice(2, 3))).toEqual(["-align", "-output"]);
-    expect(muscle.outputFile).toBe(muscle.args[3]);
+    expect(muscle.outputFile).toBe(path.join("C:\\Temp\\work", "output.fasta"));
+    // Relative names: the aligner runs in the work folder, and absolute temp paths may not
+    // survive Windows' ANSI argv conversion.
+    expect(muscle.args).toEqual(["-align", "input.fasta", "-output", "output.fasta"]);
 
     const clustalo = buildAlignerCommand("clustalo", unixPaths, "/tmp/work", { clustaloIterations: 2 });
     expect(clustalo.command).toBe(path.join(unixPaths.root, "clustalo", "clustalo"));
