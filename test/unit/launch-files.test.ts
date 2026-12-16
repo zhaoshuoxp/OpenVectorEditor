@@ -25,28 +25,51 @@ afterEach(async () => {
 });
 
 describe("files named on the command line", () => {
-  it("reads a file:// URI, which is what Linux file managers pass", () => {
-    // The desktop entry is written with %U, so GNOME Files and Nemo hand over a URI.
-    expect(launchArgumentPath("file:///home/u/My%20Plasmid.gb")).toBe("/home/u/My Plasmid.gb");
-    expect(launchArgumentPath("FILE:///home/u/p.gb")).toBe("/home/u/p.gb");
+  it("leaves a plain path alone", () => {
+    // A path of this platform, which is what every launcher but a Linux file manager gives.
+    const plain = process.platform === "win32" ? "C:\\Users\\u\\plasmid.gb" : "/home/u/plasmid.gb";
+    expect(launchArgumentPath(plain)).toBe(plain);
   });
 
-  it("leaves a plain path alone and drops a URI it cannot read", () => {
-    expect(launchArgumentPath("/home/u/plasmid.gb")).toBe("/home/u/plasmid.gb");
-    expect(launchArgumentPath("C:\\Users\\u\\plasmid.gb")).toBe("C:\\Users\\u\\plasmid.gb");
-    // Another machine's file is not a path on this one.
-    expect(launchArgumentPath("file://remote-host/share/p.gb")).toBeUndefined();
-  });
-
-  it("collects the sequence files an argument list names, as paths", () => {
-    expect(findLaunchFiles(["/opt/app/ove", "file:///home/u/My%20Plasmid.gb", "--no-sandbox", ".", "/data/b.gb"], false))
-      .toEqual(["/home/u/My Plasmid.gb", "/data/b.gb"]);
-    // In development the first two arguments are electron and the app folder.
-    expect(findLaunchFiles(["electron", ".", "/data/b.gb"], true)).toEqual(["/data/b.gb"]);
-    // A URI and the same file as a path are one file.
-    expect(findLaunchFiles(["ove", "file:///data/b.gb", "/data/b.gb"], false)).toEqual(["/data/b.gb"]);
-    // Switches, the app folder and arguments without an extension are not files.
+  it("keeps switches, the app folder and arguments without an extension out", () => {
     expect(findLaunchFiles(["ove", "--inspect", "", "."], false)).toEqual([]);
+    // In development the first two arguments are electron and the app folder.
+    const file = path.resolve("b.gb");
+    expect(findLaunchFiles(["electron", ".", file], true)).toEqual([file]);
+    expect(findLaunchFiles(["ove", file], false)).toEqual([file]);
+  });
+
+  // A file:// address names a POSIX path here, which is not one on Windows: Node refuses it
+  // unless it spells a drive or a UNC share, and the app is right to leave it alone there.
+  describe.skipIf(process.platform === "win32")("addresses from a Linux file manager", () => {
+    it("reads a file:// URI, which is what the desktop entry's %U hands over", () => {
+      expect(launchArgumentPath("file:///home/u/My%20Plasmid.gb")).toBe("/home/u/My Plasmid.gb");
+      expect(launchArgumentPath("FILE:///home/u/p.gb")).toBe("/home/u/p.gb");
+    });
+
+    it("drops an address that is not a path on this machine", () => {
+      expect(launchArgumentPath("file://remote-host/share/p.gb")).toBeUndefined();
+    });
+
+    it("collects the sequence files an argument list names, as paths", () => {
+      expect(findLaunchFiles(["/opt/app/ove", "file:///home/u/My%20Plasmid.gb", "--no-sandbox", ".", "/data/b.gb"], false))
+        .toEqual(["/home/u/My Plasmid.gb", "/data/b.gb"]);
+      // A URI and the same file as a path are one file.
+      expect(findLaunchFiles(["ove", "file:///data/b.gb", "/data/b.gb"], false)).toEqual(["/data/b.gb"]);
+    });
+  });
+
+  describe.runIf(process.platform === "win32")("addresses on Windows", () => {
+    it("reads a drive letter and a share, and drops a POSIX path", () => {
+      expect(launchArgumentPath("file:///C:/Users/u/My%20Plasmid.gb")).toBe("C:\\Users\\u\\My Plasmid.gb");
+      expect(launchArgumentPath("file://remote-host/share/p.gb")).toBe("\\\\remote-host\\share\\p.gb");
+      expect(launchArgumentPath("file:///home/u/p.gb")).toBeUndefined();
+    });
+
+    it("collects the sequence files an argument list names, as paths", () => {
+      expect(findLaunchFiles(["C:\\app\\ove.exe", "file:///C:/data/My%20Plasmid.gb", "--no-sandbox", "."], false))
+        .toEqual(["C:\\data\\My Plasmid.gb"]);
+    });
   });
 });
 

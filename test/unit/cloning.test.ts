@@ -1122,7 +1122,9 @@ describe("second review of the cloning domain", () => {
       }
       expect(checked).toBeGreaterThan(1000);
       expect(wrong.slice(0, 12)).toEqual([]);
-    });
+      // It digests a vector for each of the thousands of pairs, so it takes a couple of
+      // seconds here and about three times that on a shared CI machine.
+    }, 30_000);
 
     it("keeps the hybrid joins that neither enzyme cuts, which the plain flip of the insert does not", () => {
       for (const [first, second] of [["BamHI", "BglII"], ["XbaI", "SpeI"], ["SalI", "XhoI"]] as const) {
