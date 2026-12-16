@@ -63,6 +63,20 @@ describe("desktop persistence", () => {
     expect((await fs.readdir(directory)).sort()).toEqual(["ok.gb", "taken.gb"]);
   });
 
+  it("leaves the original untouched when atomic replacement fails", async () => {
+    const directory = await temporaryDirectory();
+    const target = path.join(directory, "original.json");
+    await fs.writeFile(target, "original contents");
+    const rename = vi.spyOn(fs, "rename").mockRejectedValueOnce(new Error("replacement failed"));
+    try {
+      await expect(atomicWriteSequenceDocument({ sequence: "ACGT" }, target)).rejects.toThrow("replacement failed");
+    } finally {
+      rename.mockRestore();
+    }
+    expect(await fs.readFile(target, "utf8")).toBe("original contents");
+    expect(await fs.readdir(directory)).toEqual(["original.json"]);
+  });
+
   it("keeps at most 50 isolated save checkpoints", async () => {
     const directory = await temporaryDirectory();
     const history = new HistoryService(path.join(directory, "history"));
@@ -263,6 +277,25 @@ describe("desktop persistence", () => {
       // And recording carries on from it rather than starting over.
       await fresh.record(filePath, { name: "v3", sequence: "A" });
       expect((await fresh.list(filePath)).map(({ name }) => name)).toEqual(["v3", "v2", "v1"]);
+    });
+
+    it.each(["missing", "invalid entry", "empty"])("recovers all checkpoints with a %s index", async (fault) => {
+      const root = await temporaryDirectory();
+      const history = new HistoryService(root);
+      const file = path.join(root, "work.gb");
+      await history.record(file, { name: "first", sequence: "A" });
+      await history.record(file, { name: "second", sequence: "AA" });
+      const ids = (await history.list(file)).map(({ id }) => id);
+      const index = path.join(root, keyOf(file), "index.json");
+      if (fault === "missing") await fs.unlink(index);
+      else {
+        const entries = JSON.parse(await fs.readFile(index, "utf8"));
+        delete entries[0].bytes;
+        await fs.writeFile(index, fault === "empty" ? "[]" : JSON.stringify(entries));
+      }
+      await history.record(file, { name: "third", sequence: "AAA" });
+      expect(await history.list(file)).toHaveLength(3);
+      for (const id of ids) expect(await history.get(file, id)).not.toBeNull();
     });
 
     it("removes revision and temporary files that no index lists", async () => {

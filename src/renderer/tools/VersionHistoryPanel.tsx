@@ -7,7 +7,7 @@ interface VersionHistoryPanelProps {
   close(): void;
   list(): Promise<RevisionSummary[]>;
   /** Resolves true once the version is loaded into the editor, false when it could not be. */
-  restore(revision: RevisionSummary): Promise<boolean>;
+  restore(revision: RevisionSummary, signal: AbortSignal): Promise<boolean>;
 }
 
 export function revisionLength({ length, isProtein }: RevisionSummary): string {
@@ -20,14 +20,8 @@ export function VersionHistoryPanel({ close, list, restore }: VersionHistoryPane
   const [error, setError] = useState("");
   const [restoringId, setRestoringId] = useState<string | null>(null);
   const [restoreError, setRestoreError] = useState("");
-  // The panel can be closed while a restore is still being fetched; nothing is set afterwards.
-  const mounted = useRef(true);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
+  const pending = useRef<AbortController | null>(null);
+  useEffect(() => () => pending.current?.abort(), []);
 
   useEffect(() => {
     let active = true;
@@ -47,16 +41,19 @@ export function VersionHistoryPanel({ close, list, restore }: VersionHistoryPane
   }, [list]);
 
   const restoreRevision = async (revision: RevisionSummary): Promise<void> => {
-    if (restoringId) return;
+    if (pending.current) return;
+    const controller = new AbortController();
+    pending.current = controller;
     setRestoringId(revision.id);
     setRestoreError("");
     let restored = false;
     try {
-      restored = await restore(revision);
+      restored = await restore(revision, controller.signal);
     } catch (reason) {
-      if (mounted.current) setRestoreError(describeError(reason, "The version could not be restored."));
+      if (!controller.signal.aborted) setRestoreError(describeError(reason, "The version could not be restored."));
     }
-    if (!mounted.current) return;
+    if (controller.signal.aborted) return;
+    pending.current = null;
     setRestoringId(null);
     if (restored) close();
     else setRestoreError((current) => current || "The version could not be restored. It stays in the list; the sequence in the editor was not changed.");

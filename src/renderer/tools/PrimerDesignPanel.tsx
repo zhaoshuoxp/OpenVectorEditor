@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import type {
   NumericRangePreference,
   PrimerDesignRequest,
@@ -41,7 +41,7 @@ export function PrimerDesignPanel({ document: openedDocument, selection: openedS
   const currentSelection = (): SequenceSelection | null => getSelection ? getSelection() : openedSelection;
   const initialSelection = useMemo(() => selectedSequence(document, selection), [document, selection]);
   const displaySelection = selection ? selectionToDisplayRange(selection) : null;
-  const [form, setForm] = useState<PrimerFormState>({
+  const [form, updateForm] = useState<PrimerFormState>({
     template: initialSelection,
     sequenceId: "ove_primer_design",
     task: "both",
@@ -61,10 +61,22 @@ export function PrimerDesignPanel({ document: openedDocument, selection: openedS
   const [isError, setIsError] = useState(false);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<PrimerDesignResult | null>(null);
+  const requestId = useRef(0);
 
   const setStatusMessage = (message: string, error = false): void => {
     setStatus(message);
     setIsError(error);
+  };
+
+  const setForm: typeof updateForm = (next) => {
+    requestId.current += 1;
+    if (busy) {
+      void cancel().catch(() => undefined);
+      setBusy(false);
+    }
+    setResult(null);
+    setStatusMessage("");
+    updateForm(next);
   };
 
   const useSelection = (): void => {
@@ -116,6 +128,8 @@ export function PrimerDesignPanel({ document: openedDocument, selection: openedS
   };
 
   const submit = async (): Promise<void> => {
+    const id = ++requestId.current;
+    setResult(null);
     const request: PrimerDesignRequest = {
       sequence: normalizeDnaSequence(form.template),
       sequenceId: form.sequenceId.trim() || "ove_primer_design",
@@ -135,6 +149,7 @@ export function PrimerDesignPanel({ document: openedDocument, selection: openedS
     setStatusMessage("Running primer3_core...");
     try {
       const response = await design(request);
+      if (id !== requestId.current) return;
       setResult(response);
       if (response.error) setStatusMessage(response.error, true);
       else if (!response.results.length) {
@@ -144,9 +159,9 @@ export function PrimerDesignPanel({ document: openedDocument, selection: openedS
         setStatusMessage(explanation || "Primer3 did not return primers for these constraints.", true);
       } else setStatusMessage(`Primer3 returned ${response.results.length} result(s).`);
     } catch (error) {
-      setStatusMessage(describeError(error, "Primer3 failed."), true);
+      if (id === requestId.current) setStatusMessage(describeError(error, "Primer3 failed."), true);
     } finally {
-      setBusy(false);
+      if (id === requestId.current) setBusy(false);
     }
   };
 

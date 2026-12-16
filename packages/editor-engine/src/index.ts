@@ -14,6 +14,7 @@ import type {
 export { getRangeSequence, normalizeDnaSequence } from "./sequence";
 import { alignmentTypeLabel, withAlignmentPanel, type PanelDefinition } from "./panels";
 export { withAlignmentPanel } from "./panels";
+import { restoreFastaMetadata } from "./sequence";
 import { shortenToasts } from "./toasts";
 export { shortenToasts, TOAST_TIMEOUTS } from "./toasts";
 
@@ -33,6 +34,7 @@ export type AuxiliaryTool =
 
 export interface EditorMountOptions {
   document: SequenceDocument;
+  initiallyUnsaved?: boolean;
   axisFontScalePercent: AxisFontScale;
   onAxisFontScaleChange(percent: AxisFontScale): void;
   onOpenTool(tool: AuxiliaryTool): void;
@@ -41,8 +43,8 @@ export interface EditorMountOptions {
   onOpenFiles?(): void;
   /** Closes this window (asking about unsaved changes first). */
   onCloseWindow?(): void;
-  /** The Import tool replaced the document with another sequence. */
-  onImport?(document: SequenceDocument): void;
+  /** Return false to keep the current document and its undo stack. */
+  onImport?(document: SequenceDocument): Promise<boolean>;
   onRename(name: string): void;
   onSave(
     mode: "save" | "saveAs",
@@ -64,6 +66,7 @@ export interface EditorSession {
   /** True while the editor holds changes made since it was mounted or last marked as saved. */
   isDirty(): boolean;
   markSaved(): void;
+  markUnsaved(): void;
   /** Changes whenever the document does, so two calls can tell whether it was edited between them. */
   contentToken(): string;
   addAlignment(alignment: AlignmentResult): void;
@@ -309,12 +312,15 @@ export class TeselagenOveAdapter implements EditorEngine {
       // Returning the document lets OVE load it as an edit of its own: it gets a new state id
       // (so it counts as unsaved), the map switches between circular and linear, and OVE
       // confirms the import. The desktop shell is told so Save stops targeting the old file.
-      onImport: (document: SequenceDocument) => {
+      onImport: async (document: SequenceDocument, file?: File) => {
+        if (/\.(fa|fas|fasta|ffn|fna|faa)$/i.test(file?.name ?? "")) restoreFastaMetadata(document);
+        if (currentOptions.onImport && !await currentOptions.onImport(document)) return null;
+        replacedSinceSave = true;
+        replacements += 1;
         currentOptions = { ...currentOptions, document };
         // OVE loads the import outside its undo tracking, so Undo would otherwise step back into
         // the previous file's sequence, which this window has already let go of.
         instance.updateEditor({ menuFilter: makeMenuFilter(currentOptions), sequenceDataHistory: {} });
-        currentOptions.onImport?.(document);
         return document;
       },
       PropertiesProps: {
@@ -375,7 +381,7 @@ export class TeselagenOveAdapter implements EditorEngine {
     const stateId = (): unknown => instance.getState().sequenceData?.stateTrackingId;
     let savedStateId: unknown;
     // Documents pushed in from outside (auto-annotate, restore) bypass OVE's edit tracking.
-    let replacedSinceSave = false;
+    let replacedSinceSave = options.initiallyUnsaved === true;
     let replacements = 0;
     // Every document handed to OVE carries an id of its own. OVE replaces a missing id with
     // the fixed "initialLoadId" on the next change, and an undo back to a snapshot without
@@ -453,6 +459,9 @@ export class TeselagenOveAdapter implements EditorEngine {
         instance.updateEditor({ sequenceData: { name }, justPassingPartialSeqData: true });
       },
       isDirty: () => replacedSinceSave || stateId() !== savedStateId,
+      markUnsaved: () => {
+        replacedSinceSave = true;
+      },
       markSaved: () => {
         replacedSinceSave = false;
         savedStateId = stateId();

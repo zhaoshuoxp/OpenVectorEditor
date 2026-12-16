@@ -25,7 +25,8 @@ export function App() {
   const hostRef = useRef<HTMLDivElement>(null);
   const sessionRef = useRef<EditorSession | null>(null);
   const preferencesRef = useRef<AppPreferences | null>(null);
-  const hasFileRef = useRef(false);
+  const filePathRef = useRef<string>();
+  const documentGeneration = useRef(0);
   const reportEditedRef = useRef<((force?: boolean) => void) | null>(null);
   const [launch, setLaunch] = useState<LaunchContext | null>(null);
   const [preferences, setPreferences] = useState<AppPreferences | null>(null);
@@ -51,7 +52,7 @@ export function App() {
         const migratedPreferences = await migrateLegacyPreferences(savedPreferences);
         if (!active) return;
         preferencesRef.current = migratedPreferences;
-        hasFileRef.current = Boolean(context.filePath);
+        filePathRef.current = context.filePath;
         context.notices?.forEach(notifyWarning);
         setLaunch(context);
         setPreferences(migratedPreferences);
@@ -74,6 +75,7 @@ export function App() {
       const adapter = new TeselagenOveAdapter();
       session = adapter.mount(editorNode, {
         document: launch.document,
+        initiallyUnsaved: launch.initiallyUnsaved === true,
         axisFontScalePercent: preferences.axisFontScalePercent,
         onAxisFontScaleChange: (percent) => void updateAxisFontScale(percent),
         onOpenTool: setActiveTool,
@@ -81,14 +83,22 @@ export function App() {
         onOpenFiles: () => void window.desktopApi.openFiles(),
         onCloseWindow: () => void window.desktopApi.closeWindow(),
         onRename: setTitle,
-        onImport: (imported) => {
-          // Save used to write the imported sequence over the file this window was opened from.
-          const hadFile = hasFileRef.current;
-          hasFileRef.current = false;
+        onImport: async (imported) => {
+          if (session.isDirty()) {
+            const token = session.contentToken();
+            const choice = await window.desktopApi.confirmImport();
+            if (choice === "cancel" || session.contentToken() !== token) return false;
+            if (choice === "save" && !await saveDocument("save", session.getDocument())) return false;
+          }
+          const hadFile = Boolean(filePathRef.current);
+          documentGeneration.current += 1;
+          filePathRef.current = undefined;
           void window.desktopApi.detachFile();
+          setActiveTool(null);
           setLaunch((current) => current ? { document: imported } : current);
           setTitle(imported.name);
           if (hadFile) notifyWarning("The imported sequence replaced the one in this window. Save will ask for a new file.");
+          return true;
         },
         onSave: async (mode, document, onSuccess) => {
           if (await saveDocument(mode, document)) onSuccess();
@@ -152,7 +162,10 @@ export function App() {
       if (command === "primer-design") setActiveTool("primer-design");
       if (command === "open-file") void window.desktopApi.openFiles();
       // Sent when the user chose "Save" in the unsaved-changes prompt.
-      if (command === "save" && sessionRef.current) void saveDocument("save", sessionRef.current.getDocument());
+      if (command === "save" && sessionRef.current) {
+        void saveDocument("save", sessionRef.current.getDocument(), true)
+          .then((saved) => window.desktopApi.finishCloseAfterSave(saved && !sessionRef.current?.isDirty()));
+      }
     });
     // Updater events sent before this page was listening (the check starts while the window is
     // still loading) are not replayed, so the latest one is asked for. A status that arrived
@@ -177,16 +190,17 @@ export function App() {
   }, []);
 
   /** Writes the document through the main process. False when cancelled or when it failed. */
-  async function saveDocument(mode: "save" | "saveAs", document: SequenceDocument): Promise<boolean> {
+  async function saveDocument(mode: "save" | "saveAs", document: SequenceDocument, forClose = false): Promise<boolean> {
     let result;
+    const generation = documentGeneration.current;
     const tokenAtRequest = sessionRef.current?.contentToken();
     try {
-      result = await window.desktopApi.saveDocument({ mode, document });
+      result = await window.desktopApi.saveDocument({ mode, document, forClose });
     } catch (error) {
       notifyError(`The sequence could not be saved: ${describeError(error, "unknown error")}`);
       return false;
     }
-    if (result.canceled) return false;
+    if (result.canceled || generation !== documentGeneration.current) return false;
     if (result.exported) {
       // An export leaves the window with its own file, name and unsaved changes.
       notifySuccess(`Annotations exported to ${result.filePath ?? "file"}`);
@@ -204,20 +218,20 @@ export function App() {
       // Only the name can differ from what is on screen, and updateDocument would add an undo
       // step and rebuild the view for nothing; setName leaves both alone.
       if (savedDocument.name !== undefined) sessionRef.current?.setName(savedDocument.name);
-      sessionRef.current?.markSaved();
+      if (!result.warning) sessionRef.current?.markSaved();
     }
-    // The main process cleared its flag when it wrote the file. Reporting again keeps the two
-    // in step, so an edit made right after the save is not mistaken for "still saved".
+    if (result.warning) sessionRef.current?.markUnsaved();
+    // Report the current state before acknowledging a save requested by the close prompt.
     reportEditedRef.current?.(true);
-    hasFileRef.current = Boolean(result.filePath);
+    filePathRef.current = result.filePath;
     setLaunch((current) => current
       ? { document: savedDocument, ...(result.filePath ? { filePath: result.filePath } : {}) }
       : current
     );
     if (!editedMeanwhile) setTitle(savedDocument.name);
-    notifySuccess(`Sequence saved to ${result.filePath ?? "file"}`);
     if (result.warning) notifyWarning(result.warning);
-    return true;
+    else notifySuccess(`Sequence saved to ${result.filePath ?? "file"}`);
+    return !editedMeanwhile && !result.warning;
   }
 
   function applyPreferences(next: AppPreferences): void {
@@ -235,22 +249,31 @@ export function App() {
   const closeTool = (): void => setActiveTool(null);
   const listRevisions = useCallback(() => window.desktopApi.listRevisions(), []);
   /** The list only holds summaries, so the document is fetched now. False when it could not be loaded. */
-  const restoreRevision = async (revision: RevisionSummary): Promise<boolean> => {
+  const restoreRevision = async (revision: RevisionSummary, signal: AbortSignal): Promise<boolean> => {
+    const session = sessionRef.current;
+    if (!session) return false;
+    const token = session.contentToken();
+    const filePath = filePathRef.current;
     let full;
     try {
       full = await window.desktopApi.getRevision(revision.id);
     } catch (error) {
+      if (signal.aborted) return false;
       notifyError(`The version could not be restored: ${describeError(error, "unknown error")}`);
+      return false;
+    }
+    if (signal.aborted || session !== sessionRef.current) return false;
+    if (session.contentToken() !== token || filePath !== filePathRef.current) {
+      notifyWarning("The document changed while the version was loading. Restore it again to continue.");
       return false;
     }
     if (!full) {
       notifyError("That version is no longer available; it may have been removed from the history.");
       return false;
     }
-    const session = sessionRef.current;
-    if (!session) return false;
     const restored = { ...full.document, name: full.document.name || "Untitled Sequence" };
     session.updateDocument(restored);
+    reportEditedRef.current?.();
     setLaunch((current) => current ? { ...current, document: restored } : current);
     setTitle(restored.name);
     notifySuccess("Version restored as an unsaved edit.");
@@ -273,6 +296,7 @@ export function App() {
         document: getDocument(),
         session: activeSession,
         close: closeTool,
+        historyKey: launch?.filePath ?? "",
         listRevisions,
         restoreRevision
       })}

@@ -12,9 +12,10 @@ export interface ToolContext {
   document: SequenceDocument;
   session: EditorSession;
   close(): void;
+  historyKey: string;
   listRevisions(): Promise<RevisionSummary[]>;
   /** Fetches the checkpoint and loads it as an unsaved edit. False when it could not be read. */
-  restoreRevision(revision: RevisionSummary): Promise<boolean>;
+  restoreRevision(revision: RevisionSummary, signal: AbortSignal): Promise<boolean>;
 }
 
 export interface ToolDefinition {
@@ -75,7 +76,8 @@ const definitions: ToolDefinition[] = [
     id: "version-history",
     label: "Version History",
     toolbarTool: "versionHistoryTool",
-    render: ({ close, listRevisions, restoreRevision }) => createElement(VersionHistoryPanel, {
+    render: ({ close, historyKey, listRevisions, restoreRevision }) => createElement(VersionHistoryPanel, {
+      key: historyKey,
       list: listRevisions,
       restore: restoreRevision,
       close

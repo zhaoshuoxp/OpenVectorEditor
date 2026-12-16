@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { restoreFastaMetadata } from "@ove/editor-engine/sequence";
 import type { SequenceDocument } from "@ove/contracts";
 
 const fastaExtensions = new Set([".fa", ".fas", ".fasta", ".fna", ".ffn", ".faa"]);
@@ -179,6 +180,7 @@ export async function parseSequenceFile(filePath: string): Promise<ParsedSequenc
 
   if (extension === ".json") {
     const documents = parseJsonDocuments(data);
+    if (documents?.length === 0) throw new Error(`No sequence could be parsed from ${fileName}: empty document list.`);
     if (documents) return { documents, warnings: [] };
   }
 
@@ -195,9 +197,11 @@ export async function parseSequenceFile(filePath: string): Promise<ParsedSequenc
     const reason = results.flatMap((result) => result.messages ?? []).find(Boolean);
     throw new Error(`No sequence could be parsed from ${fileName}${reason ? `: ${reason}` : "."}`);
   }
+  const documents = parsed.map((result) => result.parsedSequence!);
+  if (fastaExtensions.has(extension)) documents.forEach(restoreFastaMetadata);
   const mixed = isProtein ? mixedFastaWarning(text) : undefined;
   return {
-    documents: parsed.map((result) => result.parsedSequence!),
+    documents,
     warnings: [
       ...new Set(parsed.flatMap((result) => result.messages ?? []).filter(isWarning)),
       ...(mixed ? [mixed] : [])
@@ -223,6 +227,9 @@ export async function formatSequenceDocument(
   filePath: string
 ): Promise<string> {
   const extension = path.extname(filePath).toLowerCase();
+  if (!compatibleExtension(extension, document.isProtein === true)) {
+    throw new Error(`The ${extension} extension does not match this sequence type. Choose .gb, .fasta or .json.`);
+  }
   if (extension === ".json") {
     return JSON.stringify(document, null, 2);
   }
@@ -264,12 +271,8 @@ export async function atomicWriteSequenceDocument(
       if (created.gid !== existing.gid) await fs.chown(temporaryPath, -1, existing.gid).catch(() => undefined);
       await fs.chmod(temporaryPath, existing.mode).catch(() => undefined);
     }
-    try {
-      await fs.rename(temporaryPath, resolvedPath);
-    } catch {
-      // Some Windows filesystems do not replace an existing target with rename.
-      await fs.writeFile(resolvedPath, contents, "utf8");
-    }
+    // If the filesystem refuses replacement, leave the original intact and report the error.
+    await fs.rename(temporaryPath, resolvedPath);
   } finally {
     // Gone after a successful rename; otherwise never left behind next to the user's file.
     await fs.rm(temporaryPath, { force: true }).catch(() => undefined);
@@ -318,12 +321,23 @@ export const openFileFilters = [
   }
 ];
 
-export const saveFileFilters = [
+function compatibleExtension(extension: string, protein: boolean): boolean {
+  return protein ? extension !== ".fna" && extension !== ".ffn" : extension !== ".gp" && extension !== ".faa";
+}
+
+const saveFormats = [
   { name: "GenBank", extensions: ["gb", "gbk", "gp"] },
   { name: "FASTA", extensions: ["fasta", "fa", "fas", "fna", "ffn", "faa"] },
   { name: "TeselaGen JSON", extensions: ["json"] },
   { name: "BED (annotations only)", extensions: ["bed"] }
 ];
+
+export function saveFileFilters(protein: boolean) {
+  return saveFormats.map(({ name, extensions }) => ({
+    name,
+    extensions: extensions.filter((ext) => compatibleExtension(`.${ext}`, protein))
+  }));
+}
 
 export const alignmentFileFilters = [
   {

@@ -422,3 +422,191 @@ test("opens a blank window when the launch file cannot be read", async () => {
     await fs.rm(directory, { recursive: true, force: true });
   }
 });
+
+const answerPrompt = (application: ElectronApplication, response: number) =>
+  application.evaluate((_electron, answer) => {
+    (globalThis as unknown as { promptAnswer: number }).promptAnswer = answer;
+  }, response);
+
+async function importFile(page: Page, filePath: string): Promise<void> {
+  const chooser = page.waitForEvent("filechooser");
+  await page.locator(".ve-tool-container-importTool").getByRole("button").first().click();
+  await (await chooser).setFiles(filePath);
+}
+
+const editSequence = (page: Page) => chooseMenu(page, "Edit", [/^Complement Entire Sequence$/]);
+const otherFile = ">other\nACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT\n";
+
+test("Import allows Cancel and Save before replacing an edited document", async () => {
+  const original = await plasmid();
+  const { page, application, directory } = await open({ "work.gb": original, "other.fa": otherFile }, "work.gb");
+  await editSequence(page);
+  await answerPrompt(application, 2);
+  await importFile(page, path.join(directory, "other.fa"));
+  await expect.poll(() => mainState(application, "prompts")).toHaveLength(1);
+  await expect(page).toHaveTitle(/pA11990$/);
+  await expect(page.locator(".ve-tool-container-undoTool [role=button]").first()).not.toHaveClass(/bp3-disabled/);
+  await answerPrompt(application, 0);
+  await importFile(page, path.join(directory, "other.fa"));
+  await expect(page).toHaveTitle(/other$/);
+  const written = await fs.readFile(path.join(directory, "work.gb"), "utf8");
+  expect(basesOf(written).length).toBe(basesOf(original).length);
+  expect(basesOf(written).toLowerCase()).not.toBe(basesOf(original).toLowerCase());
+});
+
+interface PausedIO {
+  releaseIO?: () => void;
+}
+
+// Block exactly one operation in the isolated Electron test process. The test decides
+// when the next user action has happened, without relying on a slow disk or a fixed delay.
+async function pauseIO(application: ElectronApplication, operation: "rename" | "readFile", name: string) {
+  await application.evaluate((_electron, { operation, name }) => {
+    const io = process.getBuiltinModule("node:fs").promises;
+    const state = globalThis as PausedIO;
+    const original = io[operation] as (...args: unknown[]) => Promise<unknown>;
+    Object.assign(io, {
+      [operation]: async (...args: unknown[]) => {
+        const target = String(args[operation === "rename" ? 1 : 0]);
+        if (target.split(/[\\/]/).pop() === name) {
+          Object.assign(io, { [operation]: original });
+          await new Promise<void>((resolve) => { state.releaseIO = resolve; });
+        }
+        return original.apply(io, args);
+      }
+    });
+  }, { operation, name });
+  return {
+    wait: () => expect.poll(() => application.evaluate(() => !!(globalThis as PausedIO).releaseIO)).toBe(true),
+    release: () => application.evaluate(() => (globalThis as PausedIO).releaseIO?.())
+  };
+}
+
+test("two overlapping saves commit in the order requested", async () => {
+  const original = await plasmid();
+  const { page, application, directory } = await open({ "pA11990.gb": original }, "pA11990.gb");
+  const io = await pauseIO(application, "rename", "pA11990.gb");
+  await editSequence(page);
+  await save(page);
+  await io.wait();
+  await editSequence(page);
+  await save(page);
+  await io.release();
+  await expect.poll(() => page.evaluate(async () => (await window.desktopApi.listRevisions()).length)).toBe(2);
+  const written = await fs.readFile(path.join(directory, "pA11990.gb"), "utf8");
+  expect(basesOf(written).toLowerCase()).toBe(basesOf(original).toLowerCase());
+});
+
+test("an earlier save cannot reattach the original after Import", async () => {
+  const original = await plasmid();
+  const { page, application, directory } = await open({ "work.gb": original, "other.fa": otherFile }, "work.gb");
+  const io = await pauseIO(application, "rename", "work.gb");
+  await answerSaveDialog(application, null);
+  await save(page);
+  await io.wait();
+  await importFile(page, path.join(directory, "other.fa"));
+  await expect(page).toHaveTitle(/other$/);
+  await io.release();
+  await save(page);
+  await expect.poll(() => mainState(application, "saveDialogs")).toBe(1);
+  expect(basesOf(await fs.readFile(path.join(directory, "work.gb"), "utf8")).length).toBe(basesOf(original).length);
+  await expect(page).toHaveTitle(/other$/);
+});
+
+test("a new edit during Save on close keeps the window open and dirty", async () => {
+  const { page, application } = await open({ "work.gb": await plasmid() }, "work.gb");
+  const io = await pauseIO(application, "rename", "work.gb");
+  await editSequence(page);
+  await answerPrompt(application, 0);
+  await closeWindow(application);
+  await io.wait();
+  await editSequence(page);
+  await answerPrompt(application, 2);
+  await io.release();
+  await expect(toast(page, /saved to/i)).toBeVisible();
+  await closeWindow(application);
+  await expect.poll(() => mainState(application, "prompts")).toHaveLength(2);
+  expect(await windowCount(application)).toBe(1);
+});
+
+test("Save As reserves its destination before the first write finishes", async () => {
+  const { page, application, directory } = await open({});
+  const opening = application.waitForEvent("window");
+  await page.evaluate(() => window.desktopApi.newWindow());
+  const second = await opening;
+  await second.locator(".veEditor").waitFor();
+  await answerSaveDialog(application, path.join(directory, "shared.json"));
+  const io = await pauseIO(application, "rename", "shared.json");
+  const write = (target: Page, sequence: string) => target.evaluate(
+    (sequence) => window.desktopApi.saveDocument({ mode: "saveAs", document: { sequence } }), sequence
+  );
+  const first = write(page, "AAAA");
+  await io.wait();
+  try {
+    await expect(write(second, "CCCC")).rejects.toThrow(/open in another window/);
+  } finally {
+    await io.release();
+    await first;
+  }
+  expect(JSON.parse(await fs.readFile(path.join(directory, "shared.json"), "utf8")).sequence).toBe("AAAA");
+});
+
+test("a restore finishing after its panel closed cannot replace an import", async () => {
+  const { page, application, directory } = await open({ "work.gb": await plasmid(), "other.fa": otherFile }, "work.gb");
+  await save(page);
+  await expect(toast(page, /saved to/i)).toBeVisible();
+  const list = () => page.evaluate(() => window.desktopApi.listRevisions());
+  await expect.poll(list).toHaveLength(1);
+  const io = await pauseIO(application, "readFile", `${(await list())[0]!.id}.json`);
+  await page.locator(".ve-tool-container-versionHistoryTool").getByRole("button").first().click();
+  await page.getByRole("button", { name: "Restore", exact: true }).click();
+  await io.wait();
+  await page.getByRole("button", { name: "Close Version History" }).click();
+  await importFile(page, path.join(directory, "other.fa"));
+  await expect(page).toHaveTitle(/other$/);
+  await io.release();
+  const target = path.join(directory, "import.json");
+  await answerSaveDialog(application, target);
+  await save(page);
+  await expect(toast(page, "import.json")).toBeVisible();
+  expect(JSON.parse(await fs.readFile(target, "utf8")).sequence).toHaveLength(40);
+  await expect(page.locator(".veStatusBar")).toContainText("40 bps");
+});
+
+test("FASTA with unsaved annotations still prompts until a complete save", async () => {
+  const { page, application, directory } = await open({ "work.gb": await plasmid() }, "work.gb");
+  await answerSaveDialog(application, path.join(directory, "copy.fasta"));
+  await chooseMenu(page, "File", [/^Save As/]);
+  await expect(toast(page, /were not saved/)).toBeVisible();
+  await answerPrompt(application, 2);
+  await closeWindow(application);
+  await expect.poll(() => mainState(application, "prompts")).toHaveLength(1);
+  await answerSaveDialog(application, path.join(directory, "complete.gb"));
+  await chooseMenu(page, "File", [/^Save As/]);
+  await expect(toast(page, "complete.gb")).toBeVisible();
+  await closeWindow(application);
+  await expect.poll(() => page.isClosed()).toBe(true);
+});
+
+test("a failed save on close keeps the document available for retry", async () => {
+  const { application, page, directory } = await open({ "other.fa": otherFile });
+  await importFile(page, path.join(directory, "other.fa"));
+  await expect(page).toHaveTitle(/other$/);
+  await answerPrompt(application, 0);
+  await answerSaveDialog(application, path.join(directory, "wrong.gp"));
+  await closeWindow(application);
+  await expect(toast(page, "does not match this sequence type")).toBeVisible();
+  await expect(fs.access(path.join(directory, "wrong.gp"))).rejects.toThrow();
+  await answerSaveDialog(application, null);
+  await closeWindow(application);
+  await expect.poll(() => mainState(application, "saveDialogs")).toBe(2);
+  await answerPrompt(application, 2);
+  await closeWindow(application);
+  await expect.poll(() => mainState(application, "prompts")).toHaveLength(3);
+  const target = path.join(directory, "retry.gb");
+  await answerSaveDialog(application, target);
+  await save(page);
+  await expect(toast(page, "retry.gb")).toBeVisible();
+  expect(basesOf(await fs.readFile(target, "utf8"))).toHaveLength(40);
+  expect(page.isClosed()).toBe(false);
+});

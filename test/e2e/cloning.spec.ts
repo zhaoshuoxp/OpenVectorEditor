@@ -263,4 +263,21 @@ test("opens the finished clone in a window of its own", async () => {
   await expect(cloned).toHaveTitle(/pA11990_gfp$/);
   // The vector keeps its own window and its own file.
   await expect(page).toHaveTitle(/pA11990$/);
+
+  // A generated result has never been saved. Cancel must leave it open.
+  await application.evaluate(({ dialog }) => {
+    dialog.showMessageBox = async () => {
+      (globalThis as { asked?: boolean }).asked = true;
+      return { response: 2, checkboxChecked: false };
+    };
+  });
+  try {
+    await cloned.evaluate(() => window.desktopApi.closeWindow());
+    await expect.poll(() => application.evaluate(() => (globalThis as { asked?: boolean }).asked)).toBe(true);
+    expect(cloned.isClosed()).toBe(false);
+  } finally {
+    await application.evaluate(({ dialog }) => {
+      dialog.showMessageBox = async () => ({ response: 1, checkboxChecked: false });
+    });
+  }
 });

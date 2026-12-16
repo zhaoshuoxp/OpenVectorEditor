@@ -31,6 +31,13 @@ export function AutoAnnotatePanel({ kind, getDocument, close, apply }: AutoAnnot
   const [searched, setSearched] = useState<{ sequence: string; circular: boolean } | null>(null);
   const [sequenceLength] = useState(() => normalizeDnaSequence(getDocument().sequence).length);
 
+  const resetPreview = (): void => {
+    setMatches([]);
+    setSearched(null);
+    setIsError(false);
+    setStatus("Click Find Matches to preview the current list.");
+  };
+
   const preview = (): void => {
     const document = getDocument();
     try {
@@ -74,8 +81,8 @@ export function AutoAnnotatePanel({ kind, getDocument, close, apply }: AutoAnnot
       <div className="toolPanel__body toolPanel__body--narrow">
         <section className="toolCard autoAnnotateCard">
           <div className="toolChoices toolChoices--row">
-            <label><input type="radio" checked={format === "csv"} onChange={() => setFormat("csv")} /> CSV</label>
-            <label><input type="radio" checked={format === "ape"} onChange={() => setFormat("ape")} /> ApE feature list</label>
+            <label><input type="radio" checked={format === "csv"} onChange={() => { setFormat("csv"); resetPreview(); }} /> CSV</label>
+            <label><input type="radio" checked={format === "ape"} onChange={() => { setFormat("ape"); resetPreview(); }} /> ApE feature list</label>
           </div>
           <p className="toolCard__help">
             {format === "csv"
@@ -89,7 +96,10 @@ export function AutoAnnotatePanel({ kind, getDocument, close, apply }: AutoAnnot
             placeholder={format === "csv"
               ? "name,description,sequence,type,isRegex,matchType\nM13-fwd,,TGTAAAACGACGGCCAGT,primer_bind,false,dna"
               : "M13-fwd\tTGTAAAACGACGGCCAGT\tprimer_bind"}
-            onChange={(event) => setSource(event.target.value)}
+            onChange={(event) => {
+              setSource(event.target.value);
+              resetPreview();
+            }}
           />
           <div className="toolPanel__actions">
             <button type="button" onClick={preview}>Find Matches</button>

@@ -215,6 +215,28 @@ describe("Clone Wizard primer design while Primer3 is running", () => {
     errors.mockRestore();
   });
 
+  it.each(["Target Tm", "Minimum annealing length", "Maximum annealing length"])(
+    "drops an outstanding response when %s is cleared", async (label) => {
+      setUp();
+      design();
+      type(query<HTMLInputElement>(`input[aria-label="${label}"]`)!, "");
+      await finish();
+      expect(primersShown()).toBe(false);
+      expect(status()).toMatch(/changed while the primers were being designed/);
+    }
+  );
+
+  it("clears a completed result when the design option is toggled", async () => {
+    setUp();
+    design();
+    await finish();
+    expect(primersShown()).toBe(true);
+    const label = [...container.querySelectorAll("label")].find((item) => item.textContent?.includes("Let Primer3"));
+    click(label!.querySelector("input")!);
+    expect(primersShown()).toBe(false);
+    expect(status()).not.toMatch(/Designed a primer pair/);
+  });
+
   it("leaves the primers alone when only an unrelated setting is touched", async () => {
     setUp();
     design();

@@ -44,6 +44,8 @@ export interface SequenceSelection {
 
 export interface LaunchContext {
   document: SequenceDocument;
+  /** Generated documents and incomplete saves still have content to save. */
+  initiallyUnsaved?: boolean;
   /** Absent for new documents and for files that are only opened as a copy. */
   filePath?: string;
   /** Things the user should know about how the file was opened; delivered once. */
@@ -59,6 +61,7 @@ export interface OpenDocumentRequest {
 export interface SaveDocumentRequest {
   document: SequenceDocument;
   mode: "save" | "saveAs";
+  forClose?: boolean;
 }
 
 export interface SaveDocumentResult {
@@ -237,6 +240,8 @@ export interface DesktopApi {
   /** Shows a sequence the renderer built (a clone, for example) in a window of its own. */
   openDocumentInNewWindow(request: OpenDocumentRequest): Promise<void>;
   saveDocument(request: SaveDocumentRequest): Promise<SaveDocumentResult>;
+  confirmImport(): Promise<"save" | "discard" | "cancel">;
+  finishCloseAfterSave(saved: boolean): Promise<void>;
   designPrimers(request: PrimerDesignRequest): Promise<PrimerDesignResult>;
   cancelPrimerDesign(): Promise<void>;
   runAlignment(request: AlignmentRequest): Promise<AlignmentResult>;
@@ -286,6 +291,7 @@ export const openDocumentRequestSchema = z.object({
 
 export const saveDocumentRequestSchema = z.object({
   document: sequenceDocumentSchema,
+  forClose: z.boolean().optional(),
   mode: z.enum(["save", "saveAs"])
 });
 

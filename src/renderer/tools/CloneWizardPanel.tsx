@@ -155,9 +155,14 @@ export function CloneWizardPanel({ document, getDocument, close, designPrimers, 
       setBusy(false);
       setStatus("The insert or the cloning settings changed while the primers were being designed, so that result was dropped. Design the primers again.");
       setIsError(false);
+    } else if (primers) {
+      setStatus("");
     }
     setPrimers(null);
-  }, [insert, method, upstreamKey, downstreamKey, protective, overlapLength, vectorSequence]);
+  }, [
+    insert, method, upstreamKey, downstreamKey, protective, overlapLength, vectorSequence,
+    targetTm, minLength, maxLength, usePrimer3
+  ]);
   // A result that arrives after the panel is closed has nowhere to go.
   useEffect(() => () => {
     primerRequest.current += 1;

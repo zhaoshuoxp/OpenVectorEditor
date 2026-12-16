@@ -48,9 +48,13 @@ const MAFFT_STRATEGY_LABELS: Record<MafftStrategy, string> = {
   einsi: "E-INS-i (long unalignable gaps)"
 };
 
+function listedSequence(document: SequenceDocument, fallback: string): AlignmentSequence & { unit: string } {
+  return { ...documentToAlignmentSequence(document, fallback), unit: document.isProtein === true ? "aa" : "bp" };
+}
+
 export function AlignmentPanel({ document, getDocument, close, chooseFiles, listMethods, align, cancel, apply }: AlignmentPanelProps) {
-  const [sequences, setSequences] = useState<AlignmentSequence[]>([
-    documentToAlignmentSequence(document, "Current Sequence")
+  const [sequences, setSequences] = useState(() => [
+    listedSequence(document, "Current Sequence")
   ]);
   const [mode, setMode] = useState<AlignmentRequest["mode"]>("multiple");
   const [autoTrim, setAutoTrim] = useState(true);
@@ -95,7 +99,7 @@ export function AlignmentPanel({ document, getDocument, close, chooseFiles, list
       const files = await chooseFiles();
       const added = files
         .map(({ filePath, document: addedDocument }, index) =>
-          documentToAlignmentSequence(addedDocument, `${filePath.split(/[\\/]/).pop() ?? "Sequence"} ${index + 1}`)
+          listedSequence(addedDocument, `${filePath.split(/[\\/]/).pop() ?? "Sequence"} ${index + 1}`)
         )
         .filter(({ sequence }) => sequence.length > 0);
       // Two files exported from the same record carry the same id, as does the vector's own
@@ -130,11 +134,11 @@ export function AlignmentPanel({ document, getDocument, close, chooseFiles, list
       return;
     }
     // Edits made while the panel was open count: the reference is the vector as it is now.
-    const reference = getDocument
-      ? { ...documentToAlignmentSequence(getDocument(), "Current Sequence"), name: sequences[0]!.name }
-      : sequences[0]!;
-    const toAlign = [reference, ...sequences.slice(1)];
-    if (!reference.sequence) {
+    const toAlign = sequences.map(({ unit: _unit, ...sequence }) => sequence);
+    if (getDocument) {
+      toAlign[0] = { ...documentToAlignmentSequence(getDocument(), "Current Sequence"), name: sequences[0]!.name };
+    }
+    if (!toAlign[0]!.sequence) {
       setStatus("The current document has no sequence to align the others to.");
       setIsError(true);
       return;
@@ -193,7 +197,7 @@ export function AlignmentPanel({ document, getDocument, close, chooseFiles, list
                     itemIndex === index ? { ...item, name: event.target.value } : item
                   ))}
                 />
-                <span>{sequence.sequence.length.toLocaleString()} bp</span>
+                <span>{sequence.sequence.length.toLocaleString()} {sequence.unit}</span>
                 <button
                   type="button"
                   disabled={index === 0}

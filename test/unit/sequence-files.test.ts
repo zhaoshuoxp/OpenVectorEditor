@@ -7,6 +7,8 @@ import {
   canSaveInPlace,
   countAnnotations,
   fileNameForSequence,
+  formatSequenceDocument,
+  saveFileFilters,
   isAnnotationOnlyFormat,
   looksLikeProteinFasta,
   mixedFastaWarning,
@@ -173,6 +175,42 @@ describe("sequence file parsing", () => {
   it("returns every record of a multi-sequence file", async () => {
     const { documents } = await parseSequenceFile(await writeFixture("three.fasta", ">a\nACGTACGT\n>b\nTTGGCCAA\n>c\nGGGGCCCC\n"));
     expect(documents.map(({ name }) => name)).toEqual(["a", "b", "c"]);
+  });
+
+  it("rejects an empty JSON list before opening an editor", async () => {
+    await expect(parseSequenceFile(await writeFixture("empty.json", "[]"))).rejects.toThrow(/empty document list/);
+  });
+
+  it.each(["gp", "faa"])("prevents a DNA document being saved as .%s", async (ext) => {
+    expect(saveFileFilters(false).flatMap((item) => item.extensions)).not.toContain(ext);
+    expect(saveFileFilters(true).flatMap((item) => item.extensions)).toContain(ext);
+    await expect(formatSequenceDocument({ sequence: "ACGT" }, `test.${ext.toUpperCase()}`))
+      .rejects.toThrow(/does not match/);
+    const protein = { isProtein: true, proteinSequence: "MKLQ", sequence: "MKLQ", name: "pep" };
+    const file = await writeFixture(`pep.${ext}`, await formatSequenceDocument(protein, `pep.${ext}`));
+    expect(await readSequenceFile(file)).toMatchObject({ isProtein: true, proteinSequence: "MKLQ" });
+  });
+
+  it.each([true, false])("keeps FASTA headers stable through repeated saves (circular=%s)", async (circular) => {
+    const doc = { name: "sample", sequence: "ACGTACGT", description: "description|detail", circular };
+    const formatted = await formatSequenceDocument(doc, "sample.fa");
+    const file = await writeFixture("sample.fa", formatted);
+    for (let i = 0; i < 3; i += 1) {
+      const reopened = await readSequenceFile(file);
+      expect(reopened).toMatchObject(doc);
+      const saved = await formatSequenceDocument(reopened, file);
+      expect(saved).toBe(formatted);
+      await fs.writeFile(file, saved);
+    }
+  });
+
+  it("restores each FASTA record separately without stripping unrelated descriptions", async () => {
+    const file = await writeFixture("multi.fa", ">a||4|circular\nACGT\n>b||8|linear\nACGTACGT\n>c|id|linear\nACGT\n");
+    const [a, b, c] = await readSequenceFiles(file);
+    expect(a?.circular).toBe(true);
+    expect(a?.description).toBeUndefined();
+    expect(b?.circular).toBe(false);
+    expect(c?.description).toBe("id|linear");
   });
 
   it("only saves in place to formats it can write", () => {

@@ -28,6 +28,7 @@ import {
   type OpenDocumentRequest,
   type PrimerDesignRequest,
   type SaveDocumentRequest,
+  type SaveDocumentResult,
   type SequenceDocument,
   type ThemeMode,
   type UpdateStatus
@@ -74,6 +75,9 @@ interface WindowRecord {
   saveDirectory: string | undefined;
   /** The renderer reported changes that are not on disk. */
   edited: boolean;
+  /** An import starts a new document even if the last write is still in progress. */
+  documentGeneration: number;
+  saveQueue: Promise<void>;
   closeApproved: boolean;
   closeAfterSave: boolean;
   closePromptOpen: boolean;
@@ -90,6 +94,7 @@ const WINDOW_CASCADE_OFFSET = 28;
 
 const applicationRoot = app.isPackaged ? app.getAppPath() : path.resolve(__dirname, "../..");
 const windows = new Map<number, WindowRecord>();
+const pendingWrites = new Map<string, WindowRecord>();
 /** Files asked for (open-file, a second launch) before startup finished; opened once it has. */
 const pendingLaunchFiles: string[] = [];
 /** Services are loaded, IPC is registered and the launch files have their windows. */
@@ -241,7 +246,9 @@ async function createWindow(launchContext: LaunchContext, openedFrom?: string): 
     primer3Service: new Primer3Service(app, applicationRoot),
     openedFrom,
     saveDirectory: undefined,
-    edited: false,
+    edited: launchContext.initiallyUnsaved === true,
+    documentGeneration: 0,
+    saveQueue: Promise.resolve(),
     closeApproved: false,
     closeAfterSave: false,
     closePromptOpen: false,
@@ -270,6 +277,8 @@ async function createWindow(launchContext: LaunchContext, openedFrom?: string): 
   browserWindow.webContents.on("preload-error", (_event, preloadPath, error) => {
     console.error(`Preload failed: ${preloadPath}`, error);
   });
+  // A renderer that goes away cannot acknowledge a save from the close prompt.
+  browserWindow.webContents.on("render-process-gone", () => abandonClose(record));
   browserWindow.webContents.session.setPermissionRequestHandler((_webContents, _permission, callback) => {
     callback(false);
   });
@@ -379,104 +388,48 @@ function registerIpcHandlers(): void {
     const request = parseIpcRequest(openDocumentRequestSchema, input) as OpenDocumentRequest;
     await createWindow({
       document: request.document,
+      initiallyUnsaved: true,
       ...(request.notices?.length ? { notices: request.notices } : {})
     });
   });
 
-  ipcMain.handle(IPC_CHANNELS.saveDocument, async (event, input: unknown) => {
+  ipcMain.handle(IPC_CHANNELS.confirmImport, async (event) => {
+    const { browserWindow } = getRecord(event);
+    const { response } = await dialog.showMessageBox(browserWindow, {
+      type: "warning",
+      buttons: ["Save", "Don't Save", "Cancel"],
+      defaultId: 0,
+      cancelId: 2,
+      message: "Save your changes before importing?",
+      detail: "Import replaces this document and clears its undo history."
+    });
+    return response === 0 ? "save" : response === 1 ? "discard" : "cancel";
+  });
+
+  ipcMain.handle(IPC_CHANNELS.saveDocument, (event, input: unknown) => {
     const record = getRecord(event);
-    // The page answered; a Save dialog it opens may stay up for as long as the user needs.
-    clearTimeout(record.saveRequestTimer);
-    record.saveRequestTimer = undefined;
-    try {
-      // Inside the try: a request that fails validation must also release a close that waits for it.
-      const request = parseIpcRequest(saveDocumentRequestSchema, input) as SaveDocumentRequest;
-      let filePath = record.launchContext.filePath;
-
-      if (request.mode === "saveAs" || !filePath) {
-        const suggestedName = `${fileNameForSequence(request.document.name)}.gb`;
-        const result = await dialog.showSaveDialog(record.browserWindow, {
-          filters: saveFileFilters,
-          title: suggestedName,
-          defaultPath: filePath ?? suggestedSavePath(record, suggestedName),
-          buttonLabel: request.mode === "saveAs" ? "Save file as" : "Save file"
-        });
-        if (result.canceled || !result.filePath) {
-          abandonClose(record);
-          return { canceled: true };
-        }
-        const chosenPath = await canonicalPath(result.filePath);
-        filePath = writableSavePath(chosenPath);
-        // The dialog only asked about replacing the name that was typed, not the one used instead.
-        if (filePath !== chosenPath && existsSync(filePath)) {
-          throw new Error(
-            `${path.basename(chosenPath)} is not a format that can be written, and ${path.basename(filePath)} ` +
-            "already exists. Choose a name ending in .gb, .fasta or .json."
-          );
-        }
-        // Two windows bound to one file would overwrite each other's saves.
-        const owner = findWindowByPath(filePath);
-        if (owner && owner !== record) {
-          throw new Error(
-            `${path.basename(filePath)} is open in another window. Close that window first, or choose another name.`
-          );
-        }
-        await recentDirectory.remember(filePath);
-      }
-
-      if (isAnnotationOnlyFormat(filePath)) {
-        // BED lists the annotations and nothing else. Treating it as the window's file made
-        // every later Save write BED again and let the window close without the sequence saved.
-        await atomicWriteSequenceDocument(request.document as SequenceDocument, filePath);
-        abandonClose(record);
-        return {
-          canceled: false,
-          filePath,
-          exported: true,
-          warning: "BED files hold only the annotations, so the sequence itself was not saved. " +
-            "Use Save As with GenBank to save it."
-        };
-      }
-
-      const documentName = documentNameFromPath(filePath);
-      const document = { ...request.document, name: documentName } as SequenceDocument;
-      await atomicWriteSequenceDocument(document, filePath);
-      record.launchContext = { document, filePath };
-      record.openedFrom = undefined;
-      record.saveDirectory = undefined;
-      setEdited(record, false);
-      // Recorded after replying: the file is on disk, and a large document's checkpoint must
-      // neither hold up the save nor report it as failed.
-      const savedPath = filePath;
-      const checkpoint: Promise<void> = new Promise<void>((resolve) => setImmediate(resolve))
-        .then(() => historyService.record(savedPath, document))
-        .then(() => undefined, (error: unknown) => {
-          console.warn(`Could not record a version checkpoint: ${errorMessage(error)}`);
-        })
-        .finally(() => pendingCheckpoints.delete(checkpoint));
-      pendingCheckpoints.add(checkpoint);
-
-      const lostAnnotations = isSequenceOnlyFormat(filePath) ? countAnnotations(document) : 0;
-      const warning = lostAnnotations
-        ? `FASTA files store only the sequence, so ${lostAnnotations} annotation(s) were not saved. ` +
-          "Use Save As and choose GenBank to keep them."
-        : undefined;
-      if (record.closeAfterSave) {
-        record.closeAfterSave = false;
-        // Stay open when something was left out, so the warning can be read.
-        if (warning) quitRequested = false;
-        else {
-          record.closeApproved = true;
-          setImmediate(() => {
-            if (!record.browserWindow.isDestroyed()) record.browserWindow.close();
-          });
-        }
-      }
-      return { canceled: false, filePath, documentName, ...(warning ? { warning } : {}) };
-    } catch (error) {
-      abandonClose(record);
-      throw error;
+    const request = parseIpcRequest(saveDocumentRequestSchema, input) as SaveDocumentRequest;
+    if (request.forClose) {
+      if (!record.closeAfterSave) return { canceled: true };
+      clearTimeout(record.saveRequestTimer);
+      record.saveRequestTimer = undefined;
     }
+    const generation = record.documentGeneration;
+    // Resolve the target only when the preceding Save As has finished.
+    const saved = record.saveQueue.then(() => saveDocument(record, request, generation));
+    record.saveQueue = saved.then(() => undefined, () => undefined);
+    return saved;
+  });
+
+  ipcMain.handle(IPC_CHANNELS.finishCloseAfterSave, (event, saved: unknown) => {
+    const record = getRecord(event);
+    if (!record.closeAfterSave) return;
+    if (saved !== true || record.edited) {
+      abandonClose(record);
+      return;
+    }
+    record.closeAfterSave = false;
+    record.browserWindow.close();
   });
 
   ipcMain.handle(IPC_CHANNELS.setDocumentEdited, (event, edited: unknown) => {
@@ -485,6 +438,9 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle(IPC_CHANNELS.detachFile, (event) => {
     const record = getRecord(event);
+    record.documentGeneration += 1;
+    abandonClose(record);
+    setEdited(record, true);
     const { filePath, ...rest } = record.launchContext;
     // A window showing a copy (openedFrom) lets go of that file too: it now holds another
     // sequence, so opening the file again must not just bring this window forward.
@@ -591,6 +547,93 @@ function registerIpcHandlers(): void {
   });
 }
 
+async function saveDocument(
+  record: WindowRecord,
+  request: SaveDocumentRequest,
+  generation: number
+): Promise<SaveDocumentResult> {
+  const stillCurrent = () => generation === record.documentGeneration && !record.browserWindow.isDestroyed();
+  if (!stillCurrent()) return { canceled: true };
+  let filePath = record.launchContext.filePath;
+
+  if (request.mode === "saveAs" || !filePath) {
+    const suggestedName = `${fileNameForSequence(request.document.name)}.gb`;
+    const result = await dialog.showSaveDialog(record.browserWindow, {
+      filters: saveFileFilters(request.document.isProtein === true),
+      title: suggestedName,
+      defaultPath: filePath ?? suggestedSavePath(record, suggestedName),
+      buttonLabel: request.mode === "saveAs" ? "Save file as" : "Save file"
+    });
+    if (result.canceled || !result.filePath) {
+      return { canceled: true };
+    }
+    const chosenPath = await canonicalPath(result.filePath);
+    filePath = writableSavePath(chosenPath);
+    // The dialog only asked about replacing the name that was typed, not the one used instead.
+    if (filePath !== chosenPath && existsSync(filePath)) {
+      throw new Error(
+        `${path.basename(chosenPath)} is not a format that can be written, and ${path.basename(filePath)} ` +
+        "already exists. Choose a name ending in .gb, .fasta or .json."
+      );
+    }
+  }
+
+  if (!stillCurrent()) return { canceled: true };
+  const owner = findWindowByPath(filePath);
+  if (owner && owner !== record) {
+    throw new Error(
+      `${path.basename(filePath)} is open in another window. Close that window first, or choose another name.`
+    );
+  }
+  // Keep the ownership check and reservation synchronous.
+  const key = comparablePath(filePath);
+  pendingWrites.set(key, record);
+  try {
+    if (request.mode === "saveAs" || !record.launchContext.filePath) await recentDirectory.remember(filePath);
+    if (isAnnotationOnlyFormat(filePath)) {
+      // BED lists the annotations and nothing else. Treating it as the window's file made
+      // every later Save write BED again and let the window close without the sequence saved.
+      await atomicWriteSequenceDocument(request.document, filePath);
+      return {
+        canceled: false,
+        filePath,
+        exported: true,
+        warning: "BED files hold only the annotations, so the sequence itself was not saved. " +
+          "Use Save As with GenBank to save it."
+      };
+    }
+
+    const documentName = documentNameFromPath(filePath);
+    const document = { ...request.document, name: documentName };
+    await atomicWriteSequenceDocument(document, filePath);
+    const lostAnnotations = isSequenceOnlyFormat(filePath) ? countAnnotations(document) : 0;
+    if (stillCurrent()) {
+      record.launchContext = { document, filePath, initiallyUnsaved: lostAnnotations > 0 };
+      if (lostAnnotations) setEdited(record, true);
+      record.openedFrom = undefined;
+      record.saveDirectory = undefined;
+    }
+    // Recorded after replying: the file is on disk, and a large document's checkpoint must
+    // neither hold up the save nor report it as failed.
+    const savedPath = filePath;
+    const checkpoint: Promise<void> = new Promise<void>((resolve) => setImmediate(resolve))
+      .then(() => historyService.record(savedPath, document))
+      .then(() => undefined, (error: unknown) => {
+        console.warn(`Could not record a version checkpoint: ${errorMessage(error)}`);
+      })
+      .finally(() => pendingCheckpoints.delete(checkpoint));
+    pendingCheckpoints.add(checkpoint);
+
+    const warning = lostAnnotations
+      ? `FASTA files store only the sequence, so ${lostAnnotations} annotation(s) were not saved. ` +
+        "Use Save As and choose GenBank to keep them."
+      : undefined;
+    return { canceled: false, filePath, documentName, ...(warning ? { warning } : {}) };
+  } finally {
+    pendingWrites.delete(key);
+  }
+}
+
 function getRecord(event: IpcMainInvokeEvent): WindowRecord {
   if (!event.senderFrame || event.senderFrame !== event.sender.mainFrame) {
     throw new Error("IPC request was not sent by the top-level application frame.");
@@ -613,6 +656,8 @@ function setEdited(record: WindowRecord, edited: boolean): void {
 
 /** A close that was waiting for a save did not happen; a pending quit stops with it. */
 function abandonClose(record: WindowRecord): void {
+  clearTimeout(record.saveRequestTimer);
+  record.saveRequestTimer = undefined;
   if (record.closeAfterSave) quitRequested = false;
   record.closeAfterSave = false;
 }
@@ -651,7 +696,7 @@ function rememberExportDirectory(): void {
  * not: its installer starts first, so restartForUpdate refuses while a window has changes.
  */
 async function confirmClose(record: WindowRecord): Promise<void> {
-  if (record.closePromptOpen) return;
+  if (record.closePromptOpen || record.closeAfterSave) return;
   record.closePromptOpen = true;
   try {
     const { browserWindow } = record;
@@ -720,7 +765,8 @@ async function reloadWindow(target: BaseWindow | undefined, ignoreCache: boolean
     });
     if (response !== 0 || record.browserWindow.isDestroyed()) return;
   }
-  setEdited(record, false);
+  abandonClose(record);
+  setEdited(record, record.launchContext.initiallyUnsaved === true);
   if (ignoreCache) record.browserWindow.webContents.reloadIgnoringCache();
   else record.browserWindow.webContents.reload();
 }
@@ -813,6 +859,8 @@ function sendNativeCommand(command: NativeCommand): void {
 
 function findWindowByPath(filePath: string): WindowRecord | undefined {
   const normalized = comparablePath(filePath);
+  const writer = pendingWrites.get(normalized);
+  if (writer) return writer;
   return [...windows.values()].find(({ launchContext, openedFrom }) => {
     const sourcePath = launchContext.filePath ?? openedFrom;
     return sourcePath !== undefined && comparablePath(sourcePath) === normalized;

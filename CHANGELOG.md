@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.4.1
+
+- Import asks what to do with unsaved changes before replacing the document. Closing a new Clone Wizard result also prompts you to save it.
+- Saves in one window finish in order. Two windows can no longer claim the same Save As destination while a write is in progress. Importing during a save keeps the new document separate from the old file.
+- If you edit while saving from the close prompt, the window stays open with the new changes. A failed file replacement leaves the original intact.
+- Version History recovers checkpoints when the index is missing or damaged. A pending restore stops if you close the panel, edit the document or switch files.
+- FASTA files keep their topology and headers across repeated saves. Annotations omitted from FASTA still count as unsaved changes.
+- Save As checks that the file extension matches the sequence type. Opening an empty JSON list now reports a file error.
+- Auto Annotate, Primer Design and Clone Wizard clear outdated results when their inputs change. Alignment shows protein lengths in amino acids.
+
 ## 2.4.0
 
 - New: Tools > Clone Wizard builds a clone from the open vector in four steps — choose the cut sites, paste the insert, pick the primers, make the plasmid.

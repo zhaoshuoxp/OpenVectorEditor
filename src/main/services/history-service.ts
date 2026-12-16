@@ -105,10 +105,9 @@ export class HistoryService {
     try {
       contents = await fs.readFile(this.indexPath(filePath), "utf8");
     } catch (error) {
-      // Only a missing index means there is none yet. Anything else (a file another program
-      // holds open, too many open files) is passed on: a record that went ahead as if the
-      // history were empty would write an index that forgets every earlier checkpoint.
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return this.migrateLegacy(filePath);
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+        return (await this.migrateLegacy(filePath)) ?? this.rebuildIndex(filePath);
+      }
       throw error;
     }
     let parsed: unknown;
@@ -117,14 +116,20 @@ export class HistoryService {
     } catch {
       parsed = undefined;
     }
-    return Array.isArray(parsed) ? parsed.filter(isIndexEntry) : this.rebuildIndex(filePath);
+    // Filtering invalid entries would make the next cleanup delete their revision files.
+    if (Array.isArray(parsed) && parsed.length && parsed.every(isIndexEntry)) return parsed;
+    return this.rebuildIndex(filePath);
   }
 
   /** A damaged index is rebuilt from the revision files beside it, newest first. */
   private async rebuildIndex(filePath: string): Promise<IndexEntry[]> {
     const directory = this.directory(filePath);
-    const names = (await fs.readdir(directory).catch(() => [] as string[]))
+    const names = (await fs.readdir(directory).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return [];
+      throw error;
+    }))
       .filter((name) => name !== "index.json" && /^[\w-]+\.json$/.test(name));
+    if (!names.length) return [];
     const entries: IndexEntry[] = [];
     for (const name of names) {
       try {
@@ -138,8 +143,9 @@ export class HistoryService {
           ...summarize(document),
           bytes: stats.size
         });
-      } catch {
-        // A revision that cannot be read is left out, and removed by the next record.
+      } catch (error) {
+        // A transient read failure must never commit an incomplete index.
+        if (!(error instanceof SyntaxError) && (error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
       }
     }
     entries.sort((a, b) => b.savedAt.localeCompare(a.savedAt));
@@ -149,15 +155,16 @@ export class HistoryService {
   }
 
   /** Releases up to 2.4.0 kept every revision of a file in one pretty-printed JSON array. */
-  private async migrateLegacy(filePath: string): Promise<IndexEntry[]> {
+  private async migrateLegacy(filePath: string): Promise<IndexEntry[] | null> {
     const legacyPath = this.legacyPath(filePath);
     let revisions: DocumentRevision[];
     try {
       const parsed = JSON.parse(await fs.readFile(legacyPath, "utf8")) as unknown;
-      if (!Array.isArray(parsed)) return [];
+      if (!Array.isArray(parsed)) return null;
       revisions = parsed as DocumentRevision[];
-    } catch {
-      return [];
+    } catch (error) {
+      if (error instanceof SyntaxError || (error as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw error;
     }
     await fs.mkdir(this.directory(filePath), { recursive: true });
     const index: IndexEntry[] = [];
@@ -212,7 +219,8 @@ function isIndexEntry(value: unknown): value is IndexEntry {
   if (typeof value !== "object" || value === null) return false;
   const entry = value as Partial<IndexEntry>;
   return typeof entry.id === "string" && /^[\w-]+$/.test(entry.id) && typeof entry.savedAt === "string" &&
-    typeof entry.bytes === "number";
+    typeof entry.filePath === "string" && typeof entry.isProtein === "boolean" && typeof entry.name === "string" &&
+    typeof entry.length === "number" && typeof entry.bytes === "number" && entry.bytes >= 0;
 }
 
 async function writeAtomically(target: string, contents: string): Promise<void> {
